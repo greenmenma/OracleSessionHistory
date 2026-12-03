@@ -198,7 +198,7 @@ button.tree-toggle:hover { color: var(--text); }
 .path-button { margin-left: 8px; flex: none; white-space: nowrap; }
 .modal.wide { width: min(1100px, 100%); }
 .path-table { max-height: 60vh; overflow: auto; }
-.path-label { max-width: 520px; }
+.tree-label.path-label { max-width: 760px; }
 /* リンクをボタンの見た目で表示する（Excel 出力） */
 a.button-link {
   display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px;
@@ -321,3 +321,24 @@ pre.sql.small { font-size: 11px; padding: 6px; }
 .stack-form input:not([type='checkbox']) { color: var(--text); }
 @media (max-width: 720px) { .stack-form .row { grid-template-columns: 1fr; } }
 .usage .small { font-size: 11px; overflow-wrap: anywhere; }
+
+/* アプリからの経路（RouteView）：段ごとの枠と矢印。色は種類ごと */
+.route-list { display: flex; flex-direction: column; gap: 6px; }
+.route-item { display: flex; align-items: flex-start; gap: 8px; }
+.route { min-width: 0; }
+.route-hops { display: flex; flex-wrap: wrap; align-items: center; row-gap: 4px; }
+.route-step { display: inline-flex; align-items: center; }
+.route-arrow { color: var(--muted); margin: 0 5px; font-size: 12px; }
+.route-hop { display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 7px; border-radius: 4px; font-size: 12px; white-space: nowrap; border: 1px solid transparent; }
+.route-kind { font-size: 10px; font-weight: 700; opacity: .75; }
+.route-detail { font-size: 11px; opacity: .75; }
+.route-app { background: var(--blue-bg); color: var(--blue-fg); font-weight: 600; }
+.route-sql { background: var(--gray-bg); color: var(--gray-fg); }
+.route-db { background: var(--green-bg); color: var(--green-fg); }
+.route-func { background: var(--purple-bg); color: var(--purple-fg); }
+.route-dblink { background: var(--amber-bg); color: var(--amber-fg); }
+div.route-sql { background: none; color: var(--muted); font-size: 11px; margin-top: 2px; max-width: 640px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-count { font-size: 11px; white-space: nowrap; line-height: 22px; }
+.path-machine { font-size: 11px; margin-top: 3px; }
+.path-label .route-list { margin-top: 2px; min-width: 520px; }
+.small-text { font-size: 11px; font-weight: 400; display: block; }

@@ -2,6 +2,7 @@ import { api, type DbLinkUsage } from '../api'
 import { useAsync } from '../hooks'
 import { fmtDateTime, fmtDuration, kindLabels, matchTypeLabels, procInfoLabels } from '../format'
 import { userLabel, useUserNames } from './UserName'
+import { RouteHops } from './RouteView'
 
 export default function SessionDetailPanel({ id, onClose }: { id: number; onClose: () => void }) {
   const { data, error } = useAsync(() => api.session(id), [id], 10000)
@@ -36,6 +37,13 @@ export default function SessionDetailPanel({ id, onClose }: { id: number; onClos
               <Prop label="INST_ID / SID,SERIAL#" value={`${s.instId} / ${s.sid},${s.serial}`} />
               <Prop label="種別" value={kindLabels[s.processKind] ?? s.processKind} />
             </dl>
+
+            {data.route.length > 0 && (
+              <>
+                <h3>経路（アプリから）</h3>
+                <RouteHops hops={data.route} />
+              </>
+            )}
 
             <h3>接続アプリ</h3>
             <dl className="props">
@@ -166,6 +174,11 @@ function UsageList({ title, items }: { title: string; items: DbLinkUsage[] }) {
             ユーザ {u.username}（OS: {userLabel(names, u.procOwner ?? u.osUser)}）・PROGRAM {u.program}・{u.linkSourceName} ・ {u.dbLinkName} ・{' '}
             {matchTypeLabels[u.matchType] ?? u.matchType}
           </div>
+          {(u.plsqlEntry || u.plsqlCurrent) && (
+            <div className="muted">
+              実行中の関数：{[u.plsqlEntry, u.plsqlCurrent].filter((x, i, a) => x && a.indexOf(x) === i).join(' → ')}
+            </div>
+          )}
           {u.sqlText && <pre className="sql small">{u.sqlText}</pre>}
         </div>
       ))}

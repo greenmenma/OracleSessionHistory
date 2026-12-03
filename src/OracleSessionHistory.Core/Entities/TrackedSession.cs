@@ -91,6 +91,13 @@ public class TrackedSession : IProcessInfoRecord
     public string? LinkOriginSource { get; set; }
     /// <summary>接続元の実行ユーザ（接続元端末のプロセスの実行ユーザ、無ければ OSUSER）。接続アプリ表の実行ユーザに使う</summary>
     public string? LinkOriginUser { get; set; }
+    /// <summary>
+    /// 接続元のアプリからこのセッションまでの経路のうち、接続元のアプリと監視対象（この DB）の間の段（DB・関数・DB Link。<c>LinkRoute</c> の形式）。
+    /// 例：基幹DB → 関数 ZAIKO.PKG_STOCK.GET_QTY → DB Link KOUKAI_LINK。多段の DB Link は接続元 DB の監視対象までさかのぼってつなぐ（<c>LinkOriginSync</c> が更新）
+    /// </summary>
+    public string? LinkOriginRoute { get; set; }
+    /// <summary>接続元のアプリが実行した SQL（経路の最初の段の SQL。関数の中で DB Link を使った場合は関数の中の SQL のことがある）</summary>
+    public string? LinkOriginSql { get; set; }
     public string? IisAppPool { get; set; }
     public string? IisSite { get; set; }
 

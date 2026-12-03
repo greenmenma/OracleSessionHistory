@@ -1,3 +1,4 @@
+using OracleSessionHistory.Core.DbLinks;
 using OracleSessionHistory.Server.Support;
 
 namespace OracleSessionHistory.Server.Api;
@@ -29,7 +30,7 @@ public static class ConnectionExport
         // アプリ別の経路：アプリごとの経路（端末別の最下段の行）
         var paths = t.AppView.SelectMany(a => a.Children.Select(p => (IReadOnlyList<object?>)
         [
-            a.Label, a.Note?.DisplayName, p.Label, p.Note?.DisplayName, p.Note?.Memo,
+            a.Label, a.Note?.DisplayName, Routes(p) ?? p.Label, p.Label, p.Note?.DisplayName, p.Note?.Memo,
             p.Note?.MainAssignee is { } m ? People([m]) : null, People(p.Note?.SubAssignees ?? []), Users(p.Owners),
             p.Connected, p.LastSeenAt, p.LastSql, .. Counts(p),
         ])).ToList();
@@ -45,7 +46,7 @@ public static class ConnectionExport
                 [
                     depth + 1, new XlsxIndented(n.Label, depth), KindNames.GetValueOrDefault(n.Kind, n.Kind), n.Note?.DisplayName, n.Detail, n.Note?.Memo,
                     n.Note?.MainAssignee is { } m ? People([m]) : null, People(n.Note?.SubAssignees ?? []), Users(n.Owners),
-                    n.Connected, n.LastSeenAt, n.LastSql, .. Counts(n), ReportEndpoints.PathLabel(n.Key), periods,
+                    n.Connected, n.LastSeenAt, n.LastSql, .. Counts(n), ReportEndpoints.PathLabel(n.Key), Routes(n), periods,
                 ]);
                 Walk(n.Children, depth + 1);
             }
@@ -56,10 +57,10 @@ public static class ConnectionExport
         [
             new("アプリ別", ["アプリ", "日本語名", "種類", "経路数", "担当者（経路）", "実行ユーザ", "接続中", "最終確認", "最終SQL", .. counts], apps,
                 [32, 24, 22, 8, 24, 32, 8, 20, 60, .. counts.Select(_ => 11.0)]),
-            new("アプリ別の経路", ["アプリ", "アプリの日本語名", "経路", "経路の日本語名", "メモ", "担当者（メイン）", "担当者（サブ）", "実行ユーザ", "接続中", "最終確認", "最終SQL", .. counts], paths,
-                [28, 20, 60, 20, 30, 22, 30, 32, 8, 20, 60, .. counts.Select(_ => 11.0)]),
-            new("端末別", ["段", "端末 / アプリ", "種類", "日本語名", "補足", "メモ", "担当者（メイン）", "担当者（サブ）", "実行ユーザ", "接続中", "最終確認", "最終SQL", .. counts, "経路", "端末の件数"], machines,
-                [5, 40, 12, 20, 30, 30, 22, 30, 32, 8, 20, 60, .. counts.Select(_ => 11.0), 60, 40]),
+            new("アプリ別の経路", ["アプリ", "アプリの日本語名", "経路（アプリから）", "端末別の位置", "経路の日本語名", "メモ", "担当者（メイン）", "担当者（サブ）", "実行ユーザ", "接続中", "最終確認", "最終SQL", .. counts], paths,
+                [28, 20, 90, 50, 20, 30, 22, 30, 32, 8, 20, 60, .. counts.Select(_ => 11.0)]),
+            new("端末別", ["段", "端末 / アプリ", "種類", "日本語名", "補足", "メモ", "担当者（メイン）", "担当者（サブ）", "実行ユーザ", "接続中", "最終確認", "最終SQL", .. counts, "経路", "経路（アプリから）", "端末の件数"], machines,
+                [5, 40, 12, 20, 30, 30, 22, 30, 32, 8, 20, 60, .. counts.Select(_ => 11.0), 60, 90, 40]),
         ]);
     }
 
@@ -69,6 +70,11 @@ public static class ConnectionExport
         $"本日 {b.Today:MM/dd}", $"1日前 {b.D1:MM/dd}", $"2日前 {b.D2:MM/dd}", $"3日前 {b.D3:MM/dd}", $"4日前 {b.D4:MM/dd}",
         $"5日前 {b.D5:MM/dd}", $"6日前 {b.D6:MM/dd}", "本日〜1ヶ月", "1ヶ月〜2ヶ月",
     ];
+
+    /// <summary>アプリからの経路（複数ある場合は 1 行ずつ件数付き）。下の段のある行は null</summary>
+    private static string? Routes(ConnectionCountNode n) => n.Routes is { Count: > 0 } routes
+        ? string.Join("\n", routes.Select(r => routes.Count > 1 ? $"{LinkRoute.Describe(r.Hops)}（{r.Count} 回）" : LinkRoute.Describe(r.Hops)))
+        : null;
 
     private static object?[] Counts(ConnectionCountNode n) => [n.Today, n.D1, n.D2, n.D3, n.D4, n.D5, n.D6, n.Month1, n.Month2];
 

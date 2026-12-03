@@ -171,6 +171,14 @@ namespace OracleSessionHistory.Migrations.Sqlite.Migrations
                     b.Property<string>("OsUser")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PlsqlCurrent")
+                        .HasMaxLength(400)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PlsqlEntry")
+                        .HasMaxLength(400)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ProcAncestry")
                         .HasColumnType("TEXT");
 
@@ -306,6 +314,9 @@ namespace OracleSessionHistory.Migrations.Sqlite.Migrations
                     b.PrimitiveCollection<string>("SelectedLinks")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("SourceTargetId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("TargetId")
                         .HasColumnType("INTEGER");
@@ -524,8 +535,15 @@ namespace OracleSessionHistory.Migrations.Sqlite.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("LinkOriginRoute")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("LinkOriginSource")
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LinkOriginSql")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("LinkOriginUser")

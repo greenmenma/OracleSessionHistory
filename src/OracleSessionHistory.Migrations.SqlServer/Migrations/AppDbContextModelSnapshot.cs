@@ -182,6 +182,14 @@ namespace OracleSessionHistory.Migrations.SqlServer.Migrations
                     b.Property<string>("OsUser")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("PlsqlCurrent")
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<string>("PlsqlEntry")
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
                     b.Property<string>("ProcAncestry")
                         .HasColumnType("nvarchar(max)");
 
@@ -319,6 +327,9 @@ namespace OracleSessionHistory.Migrations.SqlServer.Migrations
                     b.PrimitiveCollection<string>("SelectedLinks")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("SourceTargetId")
+                        .HasColumnType("int");
 
                     b.Property<int>("TargetId")
                         .HasColumnType("int");
@@ -541,9 +552,16 @@ namespace OracleSessionHistory.Migrations.SqlServer.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<string>("LinkOriginRoute")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<string>("LinkOriginSource")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LinkOriginSql")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("LinkOriginUser")
                         .HasMaxLength(256)

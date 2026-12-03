@@ -1,3 +1,4 @@
+using OracleSessionHistory.Core.DbLinks;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using OracleSessionHistory.Core.Data;
@@ -151,7 +152,7 @@ public sealed class ApiQueryTests : IDisposable
     }
 
     private void AddSql(string machine, string program, string app, DateTime logon, string? origin = null, string? originApp = null,
-        string? source = null, string? user = null, string? originUser = null, string? sql = null)
+        string? source = null, string? user = null, string? originUser = null, string? sql = null, string? route = null, string? originSql = null)
     {
         _db.Sessions.Add(new TrackedSession
         {
@@ -159,6 +160,7 @@ public sealed class ApiQueryTests : IDisposable
             AppName = app, ProcessKind = originApp is null && program != "ORACLE.EXE" ? ProcessKinds.Client : ProcessKinds.DbLinkSuspect,
             LinkOriginMachine = origin, LinkOriginApp = originApp, LinkOriginSource = source, OsUser = user, LinkOriginUser = originUser,
             FirstSeenAt = logon, LastSeenAt = logon.AddMinutes(1), LastSqlText = sql,
+            LinkOriginRoute = route, LinkOriginSql = originSql,
         });
         _db.SaveChanges();
     }
@@ -188,6 +190,32 @@ public sealed class ApiQueryTests : IDisposable
         Assert.Equal(["cmd.exe", "日次.bat", "(実行元不明)"], Find(nodes, "APP01", "sqlplus.exe").Children.Select(c => c.Label));
         Assert.Empty(Find(nodes, "APP01", "販売管理.exe").Children);
         Assert.Equal("IIS: Pool1", Find(nodes, "APP01", "w3wp.exe", "Pool1").Open!["app"]);
+    }
+
+    [Fact]
+    public async Task 最下段の行にアプリからの経路を出す()
+    {
+        var t = Today.AddHours(9);
+        AddSql("PC-SALES01", "販売管理.exe", "販売管理.exe", t, sql: "select * from ORDERS");
+        AddSql("PC-SALES01", "販売管理.exe", "販売管理.exe", t.AddHours(1));
+        var route = LinkRoute.Encode(LinkRoute.Hop("基幹DB", "ZAIKO.PKG_STOCK.GET_QTY", null, "KOUKAI_LINK"));
+        AddSql("KIKAN-DB01", "ORACLE.EXE", "ORACLE.EXE", t, "KIKAN-AP03", "在庫照会.exe", "基幹DB", route: route, originSql: "select ZAIKO.PKG_STOCK.GET_QTY(:1) from dual");
+        AddSql("KIKAN-DB01", "ORACLE.EXE", "ORACLE.EXE", t, "KIKAN-AP03", "在庫照会.exe", "基幹DB"); // 経路を記録する前のもの
+
+        var (nodes, _) = await ReportEndpoints.QueryConnectionTreeAsync(_db, null, null, Today, default);
+
+        var direct = Find(nodes, "PC-SALES01", "販売管理.exe").Routes!.Single();
+        Assert.Equal("販売管理.exe（PC-SALES01） → SQL → T", LinkRoute.Describe(direct.Hops));
+        Assert.Equal(("select * from ORDERS", 2), (direct.Hops[1].Detail, direct.Count));
+        var linked = Find(nodes, "KIKAN-DB01", "ORACLE.EXE", "基幹DB", "KIKAN-AP03", "在庫照会.exe").Routes!;
+        Assert.Equal(["在庫照会.exe（KIKAN-AP03） → SQL → 基幹DB → DB Link → T",
+                      "在庫照会.exe（KIKAN-AP03） → SQL → 基幹DB → 関数 ZAIKO.PKG_STOCK.GET_QTY → DB Link KOUKAI_LINK → T"],
+            linked.Select(r => LinkRoute.Describe(r.Hops)).Order(StringComparer.Ordinal));
+        Assert.Null(Find(nodes, "KIKAN-DB01").Routes); // 下の段のある行には付けない
+
+        // アプリ別の経路の行にも付ける
+        var app = ReportEndpoints.ToAppView(nodes, new Dictionary<string, NodeNoteDto>());
+        Assert.Equal(2, app.Single(n => n.Label == "在庫照会.exe").Children.Single().Routes!.Count);
     }
 
     [Fact]

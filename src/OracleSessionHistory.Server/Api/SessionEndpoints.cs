@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OracleSessionHistory.Core.Data;
+using OracleSessionHistory.Core.DbLinks;
 using OracleSessionHistory.Core.Entities;
 using OracleSessionHistory.Server.Support;
 
@@ -102,7 +103,12 @@ public static class SessionEndpoints
             }
 
             var hasLinkSource = await db.LinkSources.AnyAsync(l => l.TargetId == s.TargetId);
-            return Results.Ok(new { session = s, targetName, origins, candidates, hasLinkSource });
+            // アプリからの経路（DB Link 経由で接続元が分かっていれば、接続元のアプリから DB・関数・DB Link をたどる）
+            var route = s.LinkOriginApp is not null
+                ? LinkRoute.Full(s.LinkOriginApp, s.LinkOriginMachine, s.LinkOriginSql, s.LinkOriginRoute
+                    ?? LinkRoute.Encode(LinkRoute.Hop(s.LinkOriginSource ?? UnknownMachine, null, null, null)), targetName)
+                : LinkRoute.Full(s.AppName, s.Machine, s.LastSqlText, null, targetName);
+            return Results.Ok(new { session = s, targetName, origins, candidates, hasLinkSource, route });
         });
     }
 

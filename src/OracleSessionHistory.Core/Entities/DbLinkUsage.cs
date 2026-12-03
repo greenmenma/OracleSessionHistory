@@ -38,6 +38,12 @@ public class DbLinkUsage : IProcessInfoRecord
     public string? ClientProcess { get; set; }
     public string? SqlId { get; set; }
     public string? SqlText { get; set; }
+    /// <summary>
+    /// 実行中の PL/SQL（gv$session.plsql_entry_object_id 等から「所有者.パッケージ.サブプログラム」）。
+    /// Entry はアプリが呼び出した最上位の関数・プロシージャ、Current は実行中のもの（DB Link を使っている関数）。観測時に PL/SQL を実行していなければ null
+    /// </summary>
+    public string? PlsqlEntry { get; set; }
+    public string? PlsqlCurrent { get; set; }
 
     // ---- 接続元端末のプロセス情報（ProcessInfoService が取得。docs/process-info.md） ----
     /// <summary>アプリ名（プロセス情報が取れるまでは PROGRAM）</summary>

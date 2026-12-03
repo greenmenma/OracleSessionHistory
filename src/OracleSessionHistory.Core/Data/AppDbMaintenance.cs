@@ -32,6 +32,9 @@ public static class AppDbMaintenance
         await db.DbLinkUsages
             .Where(u => u.MatchedSessionId != null && db.Sessions.Any(s => s.Id == u.MatchedSessionId && s.TargetId == targetId))
             .ExecuteUpdateAsync(x => x.SetProperty(u => u.MatchedSessionId, (long?)null), ct);
+        // 他の監視対象の DB Link 接続元が、この対象を接続元 DB として指定していれば外す（外部キーにしていないため）
+        await db.LinkSources.Where(l => l.SourceTargetId == targetId)
+            .ExecuteUpdateAsync(x => x.SetProperty(l => l.SourceTargetId, (int?)null), ct);
         // セッション・DB Link 接続元（とその利用元）は DB 側の連鎖削除で消える
         var deleted = await db.Targets.Where(t => t.Id == targetId).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);

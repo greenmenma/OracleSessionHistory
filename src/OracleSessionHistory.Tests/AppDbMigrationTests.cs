@@ -158,7 +158,7 @@ public sealed class AppDbMigrationTests : IDisposable
         var sessions = await db.Sessions.OrderBy(s => s.Sid).Select(s => new { s.ProcessKind, s.ProcInfoState }).ToListAsync();
         Assert.Equal([ProcessKinds.Self, ProcessKinds.Self, ProcessKinds.Client], sessions.Select(s => s.ProcessKind));
         Assert.Equal([ProcInfoStates.NotApplicable, ProcInfoStates.NotApplicable, ProcInfoStates.Pending], sessions.Select(s => s.ProcInfoState));
-        var usages = await db.DbLinkUsages.OrderBy(u => u.Sid).ToListAsync();
+        var usages = await db.DbLinkUsages.OrderBy(u => u.Sid).Select(u => new { u.AppName, u.ProcInfoState }).ToListAsync();
         Assert.Equal(["受注入力.exe", "(不明)", "(不明)"], usages.Select(u => u.AppName));
         // 移行時点で使われ続けている利用元も調べる（観測されなくなったものは ProcessInfoService が理由を付けて終える）
         Assert.All(usages, u => Assert.Equal(ProcInfoStates.Pending, u.ProcInfoState));
