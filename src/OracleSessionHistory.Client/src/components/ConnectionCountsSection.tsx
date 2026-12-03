@@ -4,6 +4,7 @@ import { useAsync } from '../hooks'
 import { fmtDate, fmtDateTime } from '../format'
 import { navigate } from '../router'
 import { UserList } from './UserName'
+import { RouteList } from './RouteView'
 import PersonPicker, { PersonChip } from './PersonPicker'
 
 type CountKey = keyof PeriodCounts
@@ -188,7 +189,7 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
               )}
             </div>
             {flat && (
-              <button type="button" className="small path-button" onClick={() => setPathsOf(n.key)} title="このアプリが使われている経路（端末 → 実行ファイル → …）を表示">
+              <button type="button" className="small path-button" onClick={() => setPathsOf(n.key)} title="このアプリから DB までの経路（アプリ → SQL → DB → 関数 → DB Link → …）を表示">
                 経路 {n.children.length}
               </button>
             )}
@@ -459,19 +460,18 @@ function PathDialog({
           {app.label}
         </h2>
         <div className="muted">
-          このアプリが使われている経路です（{app.children.length} 件。件数はこのシステムが取得したセッション数）。✎ または担当者の欄で経路ごとのメモ・担当者を設定できます。
+          このアプリから監視対象の DB までの経路です（{app.children.length} 件。アプリ → SQL → DB → 関数 → DB Link → … → DB の順。件数はこのシステムが取得したセッション数）。✎ または担当者の欄で経路ごとのメモ・担当者を設定できます。
           {app.nameKey ? '日本語名はアプリ単位で、一覧の ✎ で設定します。' : 'この行の日本語名は経路ごとに設定します。'}
         </div>
         <div className="table-wrap path-table">
           <table className="counts">
             <thead>
               <tr>
-                <th>経路</th>
+                <th title="アプリ → SQL → DB → 関数 → DB Link → … → 監視対象。下の小さい文字は端末別の表の位置">経路（アプリから）</th>
                 <th>担当者</th>
                 <th>実行ユーザ</th>
                 <th className="num">接続中</th>
                 <th>最終確認</th>
-                <th title="この行のセッションのうち、最後に確認したセッションが実行中／直前に実行した SQL（収集時に取得したもの）">最終SQL</th>
                 {shown.map((c) => (
                   <th key={c.key} className="num">
                     {c.label}
@@ -486,11 +486,20 @@ function PathDialog({
                   <td>
                     <div className="tree-label path-label">
                       {p.note?.displayName && <span className="tree-display-name">{p.note.displayName}</span>}
-                      <span className={`tree-name ${p.note?.displayName ? 'sub-name' : ''}`}>{p.label}</span>
                       {(p.nameKey || p.noteKey) && (
                         <button type="button" className="note-edit" onClick={() => onEdit(p)} title={editTitle(p)}>
                           ✎
                         </button>
+                      )}
+                      {p.routes && p.routes.length > 0 ? (
+                        <RouteList routes={p.routes} />
+                      ) : (
+                        <span className="tree-name">{p.label}</span>
+                      )}
+                      {p.routes && p.routes.length > 0 && (
+                        <div className="path-machine muted" title="端末別の表での位置">
+                          端末別：{p.label}
+                        </div>
                       )}
                       {p.detail && (
                         <div className="app-detail" title={p.detail}>
@@ -521,7 +530,6 @@ function PathDialog({
                   </td>
                   <td className={`num ${p.connected === 0 ? 'zero' : ''}`}>{p.connected}</td>
                   <td className="nowrap">{fmtDateTime(p.lastSeenAt)}</td>
-                  <LastSqlCell n={p} />
                   {shown.map((c) => {
                     const v = p[c.key]
                     const heat = c.key === 'today' && v > 0 ? 0.08 + (v / max) * 0.5 : 0

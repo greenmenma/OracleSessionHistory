@@ -103,7 +103,9 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
 
       <ProcessSettingsSection />
 
-      {linkTarget && <LinkSourcesSection target={linkTarget} providers={providers ?? ['Oracle']} onClose={() => setLinkTarget(undefined)} />}
+      {linkTarget && (
+        <LinkSourcesSection target={linkTarget} targets={targets ?? []} providers={providers ?? ['Oracle']} onClose={() => setLinkTarget(undefined)} />
+      )}
 
       {editing && (
         <TargetForm
@@ -254,9 +256,9 @@ function TargetForm({
   )
 }
 
-const emptyLink: LinkSourceInput = { name: '', provider: 'Oracle', connectionString: '', enabled: true, selectedLinks: [] }
+const emptyLink: LinkSourceInput = { name: '', provider: 'Oracle', connectionString: '', enabled: true, selectedLinks: [], sourceTargetId: null }
 
-function LinkSourcesSection({ target, providers, onClose }: { target: Target; providers: string[]; onClose: () => void }) {
+function LinkSourcesSection({ target, targets, providers, onClose }: { target: Target; targets: Target[]; providers: string[]; onClose: () => void }) {
   const { data, reload } = useAsync(() => api.linkSources(target.id), [target.id], 10000)
   const [editing, setEditing] = useState<{ id?: number; input: LinkSourceInput }>()
 
@@ -299,6 +301,9 @@ function LinkSourcesSection({ target, providers, onClose }: { target: Target; pr
                 <td>
                   {l.name}
                   {!l.enabled && <span className="badge gray">停止</span>}
+                  {l.sourceTargetId != null && (
+                    <div className="muted small-text">監視対象：{targets.find((t) => t.id === l.sourceTargetId)?.name ?? `#${l.sourceTargetId}`}</div>
+                  )}
                 </td>
                 <td className="ellipsis mono" title={l.connectionString}>
                   {l.connectionString}
@@ -313,7 +318,14 @@ function LinkSourcesSection({ target, providers, onClose }: { target: Target; pr
                     onClick={() =>
                       setEditing({
                         id: l.id,
-                        input: { name: l.name, provider: l.provider, connectionString: l.connectionString, enabled: l.enabled, selectedLinks: l.selectedLinks },
+                        input: {
+                          name: l.name,
+                          provider: l.provider,
+                          connectionString: l.connectionString,
+                          enabled: l.enabled,
+                          selectedLinks: l.selectedLinks,
+                          sourceTargetId: l.sourceTargetId,
+                        },
                       })
                     }
                   >
@@ -338,6 +350,7 @@ function LinkSourcesSection({ target, providers, onClose }: { target: Target; pr
       {editing && (
         <LinkSourceForm
           targetId={target.id}
+          targets={targets.filter((t) => t.id !== target.id)}
           id={editing.id}
           initial={editing.input}
           providers={providers}
@@ -354,6 +367,7 @@ function LinkSourcesSection({ target, providers, onClose }: { target: Target; pr
 
 function LinkSourceForm({
   targetId,
+  targets,
   id,
   initial,
   providers,
@@ -361,6 +375,8 @@ function LinkSourceForm({
   onSaved,
 }: {
   targetId: number
+  /** 接続元 DB として選べる監視対象（DB Link の先の監視対象自身は除く） */
+  targets: Target[]
   id?: number
   initial: LinkSourceInput
   providers: string[]
@@ -453,6 +469,24 @@ function LinkSourceForm({
             })}
           </div>
         )}
+        <label>
+          接続元 DB が監視対象の場合
+          <select
+            value={f.sourceTargetId ?? ''}
+            onChange={(e) => setF({ ...f, sourceTargetId: e.target.value === '' ? null : Number(e.target.value) })}
+          >
+            <option value="">（監視対象ではない）</option>
+            {targets.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <span className="muted small-text">
+            同じ DB を監視対象にも登録している場合に選びます。接続元 DB 上のセッションを、その監視対象のセッション（プロセス情報で特定したアプリ・さらに前の DB
+            Link）とつなぎ、経路をアプリまでさかのぼります。
+          </span>
+        </label>
         <label className="check">
           <input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />
           収集を有効にする

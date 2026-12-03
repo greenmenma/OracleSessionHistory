@@ -105,7 +105,8 @@ public class XlsxWriterTests
         Assert.Equal("本日 11/16", apps[0][9]);
         Assert.Equal(["販売.exe", "販売管理", "", "1", "山田 太郎（yamada@corp.local）", "山田 太郎（CORP\\yamada）"], apps[1].Take(6));
         var paths = ReadSheet(bytes, 2);
-        Assert.Equal(["販売.exe", "販売管理", "WEB01 → 販売.exe", "", "メモ"], paths[1].Take(5));
+        // 経路（アプリから）が無い（集計前の行）場合は端末別の位置を出す
+        Assert.Equal(["販売.exe", "販売管理", "WEB01 → 販売.exe", "WEB01 → 販売.exe", "", "メモ"], paths[1].Take(6));
         var machines = ReadSheet(bytes, 3);
         Assert.Equal(["1", "WEB01", "端末"], machines[1].Take(3));
         Assert.Equal(["2", "販売.exe", "実行ファイル", "販売管理"], machines[2].Take(4));

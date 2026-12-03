@@ -188,6 +188,9 @@ export interface DbLinkUsage {
   serverProcess: string | null
   sqlId: string | null
   sqlText: string | null
+  /** 実行中の PL/SQL（アプリが呼び出した最上位の関数・プロシージャ／DB Link を使っている関数） */
+  plsqlEntry: string | null
+  plsqlCurrent: string | null
   matchedSessionId: number | null
   firstSeenAt: string
   lastSeenAt: string
@@ -217,6 +220,23 @@ export interface SessionDetail {
   origins: DbLinkUsage[]
   candidates: DbLinkUsage[]
   hasLinkSource: boolean
+  /** アプリからの経路（アプリ → SQL → DB → 関数 → DB Link → … → 監視対象） */
+  route: RouteHop[]
+}
+
+/** 経路の段：app（アプリ。補足は端末）・sql（補足は SQL）・db（DB）・func（関数・プロシージャ）・dblink（DB Link） */
+export interface RouteHop {
+  kind: 'app' | 'sql' | 'db' | 'func' | 'dblink'
+  label: string
+  detail: string | null
+}
+
+/** アプリからの経路（同じ経路のセッションをまとめたもの。count は 2 ヶ月のログオン数） */
+export interface Route {
+  hops: RouteHop[]
+  count: number
+  connected: number
+  lastSeenAt: string
 }
 
 /** 接続アプリ表の期間別のログオン数 */
@@ -265,6 +285,8 @@ export interface ConnectionCountNode extends PeriodCounts {
   lastSql: string | null
   /** その SQL を確認した時刻 */
   lastSqlAt: string | null
+  /** アプリからの経路（下の段の無い行のみ。件数の多い順） */
+  routes: Route[] | null
 }
 
 /** 接続アプリ表の表示：端末別（端末 → 実行ファイル → アプリの木）・アプリ別（同じ名前のアプリを 1 行にした一覧。children は経路） */
@@ -326,9 +348,11 @@ export interface LinkSource {
   lastPollAt: string | null
   lastSuccessAt: string | null
   lastError: string | null
+  /** 接続元 DB が監視対象でもある場合、その監視対象（多段の DB Link の経路をアプリまでさかのぼる） */
+  sourceTargetId: number | null
 }
 
-export type LinkSourceInput = Pick<LinkSource, 'name' | 'provider' | 'connectionString' | 'enabled' | 'selectedLinks'>
+export type LinkSourceInput = Pick<LinkSource, 'name' | 'provider' | 'connectionString' | 'enabled' | 'selectedLinks' | 'sourceTargetId'>
 
 export interface DbLinkInfo {
   owner: string

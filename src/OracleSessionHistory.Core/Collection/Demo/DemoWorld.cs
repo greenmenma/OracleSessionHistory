@@ -37,11 +37,13 @@ public sealed class DemoWorld
     ];
 
     /// <summary>DB Link 接続元側のセッション（接続元 spid → 利用システム）</summary>
-    internal static readonly (string Machine, string Program, string Username, string OsUser, string Sql)[] LinkOrigins =
+    /// <remarks>PlsqlEntry・PlsqlCurrent は関数の中で DB Link を使っている例（経路に関数の段が出る）</remarks>
+    internal static readonly (string Machine, string Program, string Username, string OsUser, string Sql, string? PlsqlEntry, string? PlsqlCurrent)[] LinkOrigins =
     [
-        ("KIKAN-AP01", "w3wp.exe", "JUCHU", "IIS APPPOOL\\JuchuWeb", "select * from ITEM_MASTER@KOUKAI_LINK where ITEM_CD = :1"),
-        ("KIKAN-AP02", "在庫照会.exe", "ZAIKO", "kikan02", "select QTY from STOCK@KOUKAI_LINK.WORLD where WH = :1"),
-        ("KIKAN-BAT", "日次連携.exe", "RENKEI", "batch", "insert into SALES_SUMMARY@KOUKAI_LINK select * from W_SALES"),
+        ("KIKAN-AP01", "w3wp.exe", "JUCHU", "IIS APPPOOL\\JuchuWeb", "select * from ITEM_MASTER@KOUKAI_LINK where ITEM_CD = :1", null, null),
+        ("KIKAN-AP02", "在庫照会.exe", "ZAIKO", "kikan02", "SELECT QTY FROM STOCK@KOUKAI_LINK.WORLD WHERE WH = :B1",
+            "ZAIKO.PKG_STOCK.GET_QTY", "ZAIKO.F_REMOTE_QTY"),
+        ("KIKAN-BAT", "日次連携.exe", "RENKEI", "batch", "insert into SALES_SUMMARY@KOUKAI_LINK select * from W_SALES", "RENKEI.P_DAILY_SEND", null),
     ];
 
     private sealed class TargetState
@@ -197,6 +199,8 @@ public sealed class DemoWorld
                 ClientProcess = $"{6000 + i}:{100 + i}",
                 SqlId = "dlnk" + i,
                 SqlText = o.Sql,
+                PlsqlEntry = o.PlsqlEntry,
+                PlsqlCurrent = o.PlsqlCurrent,
             };
             if (processIds.Contains(spid)) list.Add(baseUsage);
             foreach (var link in source.SelectedLinks)
