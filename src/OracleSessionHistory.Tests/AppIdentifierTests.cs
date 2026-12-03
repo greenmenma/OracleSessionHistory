@@ -19,6 +19,8 @@ public class AppIdentifierTests
     [InlineData("JDBC Thin Client", "JDBC Thin Client", "JDBC Thin Client", null)]
     [InlineData("ORACLE.EXE", "ORACLE.EXE", "ORACLE.EXE", null)]
     [InlineData(null, "(不明)", "(不明)", null)]
+    [InlineData("MSACCESS.EXE", "MSACCESS.EXE: 販売.accdb", "MSACCESS.EXE", "販売.accdb")]
+    [InlineData("MSACCESS.EXE", "MSACCESS.EXE", "MSACCESS.EXE", null)] // ファイル不明
     [InlineData(null, "foo: bar", "foo: bar", null)] // 実行元で区別するツール以外の「: 」は分けない
     public void 接続アプリ表の段に分ける(string? program, string appName, string exe, string? sub)
     {
@@ -40,9 +42,29 @@ public class AppIdentifierTests
     [InlineData("dotnet.exe", null, null)]
     [InlineData("dotnet.exe", "(区別なし)", null)]
     [InlineData("(不明)", null, null)]
+    [InlineData("MSACCESS.EXE", "販売.accdb", "販売.accdb")] // Access のファイルはアプリ単位
+    [InlineData("MSACCESS.EXE", null, null)]
     public void 日本語名をアプリ単位で共通にする行(string exe, string? sub, string? expected)
     {
         Assert.Equal(expected, AppIdentifier.AppUnitName(exe, sub));
+    }
+
+    [Theory]
+    [InlineData(@"""C:\Program Files\Microsoft Office\root\Office16\MSACCESS.EXE"" ""\\fs01\共有\販売 管理.accdb""", "販売 管理.accdb", @"\\fs01\共有\販売 管理.accdb")]
+    [InlineData(@"""C:\Office16\MSACCESS.EXE"" D:\Apps\在庫.accde /runtime", "在庫.accde", @"D:\Apps\在庫.accde")]
+    [InlineData(@"""C:\Office16\MSACCESS.EXE"" ""D:\旧\受注.mdb"" /pwd ********", "受注.mdb", @"D:\旧\受注.mdb")]
+    public void Accessは開いているファイル(string cmd, string file, string path)
+    {
+        var p = Proc("MSACCESS.EXE", @"C:\Office16\MSACCESS.EXE", cmd);
+        Assert.Equal(("MSACCESS.EXE: " + file, path), AppIdentifier.Identify(p, "MSACCESS.EXE", null, null));
+    }
+
+    [Fact]
+    public void Accessでファイルを引数に渡していない場合は実行ファイル()
+    {
+        // Access を起動してから「開く」でファイルを開いた場合、コマンドラインにファイルは無い
+        var p = Proc("MSACCESS.EXE", @"C:\Office16\MSACCESS.EXE", @"""C:\Office16\MSACCESS.EXE""");
+        Assert.Equal(("MSACCESS.EXE", @"C:\Office16"), AppIdentifier.Identify(p, "MSACCESS.EXE", null, null));
     }
 
     [Fact]

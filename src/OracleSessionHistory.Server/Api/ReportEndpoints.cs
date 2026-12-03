@@ -387,6 +387,7 @@ public static class ReportEndpoints
         {
             "w3wp.exe" => "IIS のプール（w3wp.exe）",
             _ when AppIdentifier.LaunchedTools.Contains(exe) => $"{exe} の実行元",
+            _ when AppIdentifier.DocumentHosts.ContainsKey(exe) => $"{exe} で開いているファイル",
             _ => exe,
         };
 
@@ -440,6 +441,7 @@ public static class ReportEndpoints
         "w3wp.exe" => "(プール不明)",
         "oracle.exe" => "(接続元不明)",
         _ when AppIdentifier.LaunchedTools.Contains(exe) => "(実行元不明)",
+        _ when AppIdentifier.DocumentHosts.ContainsKey(exe) => "(ファイル不明)",
         _ => "(区別なし)",
     };
 

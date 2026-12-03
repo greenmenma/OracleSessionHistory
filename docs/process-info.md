@@ -3,7 +3,7 @@
 `gv$session` の PROGRAM・OSUSER はクライアントの申告値で、`w3wp.exe`（IIS）のように同じ名前のアプリを区別できません。
 そこで Batch が接続元サーバー（MACHINE）に WMI/CIM で問い合わせ、`gv$session.process` の PID からプロセスの情報を取得して「アプリ」を確定します。
 
-**取得するのは PROGRAM が `w3wp.exe`（IIS。プールを区別する）と `sqlplus.exe`（実行元を区別する）のセッションだけです**（大文字小文字は区別しない。`ClientProcessRules.InspectedPrograms`）。それ以外のプログラムは問い合わせず、PROGRAM でアプリを表示します（状態は理由なしの「対象外」で、画面には表示しません）。
+**取得するのは PROGRAM が `w3wp.exe`（IIS。プールを区別する）・`sqlplus.exe`（実行元を区別する）・`MSACCESS.EXE`（Access。開いているファイルを区別する）のセッションだけです**（大文字小文字は区別しない。`ClientProcessRules.InspectedPrograms`）。それ以外のプログラムは問い合わせず、PROGRAM でアプリを表示します（状態は理由なしの「対象外」で、画面には表示しません）。
 
 ## 取得する情報
 
@@ -20,13 +20,24 @@
 | 条件 | アプリ | 補足 |
 |---|---|---|
 | w3wp.exe（プール名あり） | `IIS: プール名` | サイト／パス（無ければ実行ファイル） |
+| MSACCESS.EXE（コマンドラインにファイルあり） | `MSACCESS.EXE: ファイル名`（.accdb・.accde・.accdr・.mdb・.mde・.adp） | ファイルのフルパス |
 | dotnet.exe xxx.dll | dll のファイル名 | dll のパス（取得対象を絞る前に取得した行のみ） |
 | java.exe -jar xxx.jar | jar のファイル名 | jar のパス（同上） |
 | sqlplus.exe（実行元が取れた場合） | `sqlplus.exe: 実行元`。実行元は、バッチ・スクリプト（cmd.exe の .bat/.cmd、PowerShell の .ps1 等）のファイル名、対話のシェル（手で実行）はシェル名（`cmd.exe`）、それ以外は起動したプログラム名（`jp1ajs2.exe`、`java.exe` 等）。`cmd /c sqlplus …` のようにコマンドを渡されただけのシェルはさらに親をたどる | `実行元: スクリプトのパス（cmd.exe ← jp1ajs2.exe）` |
 | その他 | 実行ファイル名 | フォルダ |
 | プロセス情報なし | PROGRAM（w3wp.exe で OSUSER が `IIS APPPOOL\名前` なら `IIS: 名前`） | MODULE |
 
-ロジックは `AppIdentifier`（Core/Processes）にあります。実行元でアプリを区別する exe は `AppIdentifier.LaunchedTools`（現在は sqlplus.exe）で、必要に応じて追加します。
+ロジックは `AppIdentifier`（Core/Processes）にあります。実行元でアプリを区別する exe は `AppIdentifier.LaunchedTools`（現在は sqlplus.exe）、開いているファイルで区別する exe は `AppIdentifier.DocumentHosts`（現在は MSACCESS.EXE）で、必要に応じて追加します。
+
+### Access のファイル名
+
+Access（MSACCESS.EXE）は、プロセスのコマンドラインに渡されたファイル（ファイルのダブルクリック・ショートカット `MSACCESS.EXE "\\fs01\共有\販売.accdb" /runtime` 等で開いた場合）をアプリとします。接続アプリ表では `MSACCESS.EXE` の下にファイル名の行を作り、日本語名はファイル名単位で共通です。次の場合はファイル名が分からず `MSACCESS.EXE`（ファイル不明）になります。
+
+- Access を起動してから「ファイル → 開く」・最近使ったファイルから開いた（コマンドラインにファイルが無い）
+- 開いた後に別のファイルに切り替えた（コマンドラインは起動時のまま。起動時のファイルを表示します）
+- Access から ODBC でつないでいるのが別のプロセス（Excel 等）の場合はそのプロセスの PROGRAM になります
+
+`/pwd` で渡したパスワードは保存前に隠します。
 
 ### パスワードを隠す
 
@@ -46,8 +57,8 @@
 ## 取得の流れ
 
 - Batch の `ProcessInfoCollector` が 10 秒ごと（`Collector:ProcessInfoSeconds`）に、次のセッションを端末ごとにまとめて問い合わせます。
-  - 接続中の **クライアント** セッションのうち、PROGRAM が `w3wp.exe`・`sqlplus.exe` のもの（DB Link の可能性・Oracle 内部プロセス・このシステム自身の接続は対象外）
-  - **DB Link 利用元**（DB Link 接続元 DB 上で DB Link を使っていたセッション）のうち、PROGRAM が `w3wp.exe`・`sqlplus.exe` のもの。接続元端末の `gv$session.process`（クライアント PID）でプロセスを調べます。最後に観測してから 10 分を過ぎたものは調べません（接続元セッションが終了し、PID が再利用されている可能性があるため。未取得・取得失敗のまま残っていたものは理由を付けて「対象外」にします）。利用元の PROGRAM が Oracle のプロセス（ジョブ `ORACLE.EXE (J000)`、さらに別の DB Link からの `ORACLE.EXE` 等）の場合も調べません
+  - 接続中の **クライアント** セッションのうち、PROGRAM が `w3wp.exe`・`sqlplus.exe`・`MSACCESS.EXE` のもの（DB Link の可能性・Oracle 内部プロセス・このシステム自身の接続は対象外）
+  - **DB Link 利用元**（DB Link 接続元 DB 上で DB Link を使っていたセッション）のうち、PROGRAM が `w3wp.exe`・`sqlplus.exe`・`MSACCESS.EXE` のもの。接続元端末の `gv$session.process`（クライアント PID）でプロセスを調べます。最後に観測してから 10 分を過ぎたものは調べません（接続元セッションが終了し、PID が再利用されている可能性があるため。未取得・取得失敗のまま残っていたものは理由を付けて「対象外」にします）。利用元の PROGRAM が Oracle のプロセス（ジョブ `ORACLE.EXE (J000)`、さらに別の DB Link からの `ORACLE.EXE` 等）の場合も調べません
 - 特定した DB Link 利用元のアプリは、セッション履歴の DB Link 利用元の行（「対象：DB Link利用元」）と、 `ORACLE.EXE` の行（「DB Link 経由: アプリ（端末）」）に表示します。接続アプリ表・サマリーのランキングでは、その `ORACLE.EXE` のセッションを接続元の端末・アプリとして数えます（`TrackedSession.LinkOriginMachine` / `LinkOriginApp`）。接続元のアプリが未確定（プロセス情報の取得前・失敗）の間は、接続元の PROGRAM の値でまとめ、確定すると確定したアプリに移ります。DB Link 接続元の削除・保持期間による利用元の削除・利用元の付け替えの後は、接続元を外す（付け直す）ため、`ORACLE.EXE` の行に戻ります。
 - セッション収集とは別のループで動くため、問い合わせが遅い・失敗してもセッションの記録や切断の判定には影響しません。
 - 接続は DCOM で行います（WinRM は使いません。権限の無い環境ではタイムアウトまで待たされて取得できないため）。端末名で名前解決できない場合は、設定の DNS サフィックスを付けて再試行します。
@@ -63,9 +74,9 @@
 | 終了済み | 問い合わせたがプロセスが無かった（再試行しない） |
 | 不一致 | 別のプロセスと判断した（再試行しない） |
 | 取得失敗 | 接続できない・アクセス拒否など（時間をおいて再試行） |
-| 対象外 | 取得対象のプログラム（w3wp.exe・sqlplus.exe）以外（理由なし。画面には表示しない）、取得が無効の間に接続した、取得前に切断した、PID・端末名が無い、対象外端末、DB Link の可能性・Oracle 内部プロセス・このシステム、観測されなくなった DB Link 利用元 |
+| 対象外 | 取得対象のプログラム（w3wp.exe・sqlplus.exe・MSACCESS.EXE）以外（理由なし。画面には表示しない）、取得が無効の間に接続した、取得前に切断した、PID・端末名が無い、対象外端末、DB Link の可能性・Oracle 内部プロセス・このシステム、観測されなくなった DB Link 利用元 |
 
-設定を保存すると（有効の場合）、接続中で「対象外」になっているクライアントセッションと観測中の DB Link 利用元（w3wp.exe・sqlplus.exe のもの）を「取得待ち」に戻して調べ直します（対象外端末の変更・無効から有効への切り替えを反映するため）。
+設定を保存すると（有効の場合）、接続中で「対象外」になっているクライアントセッションと観測中の DB Link 利用元（取得対象のプログラムのもの）。MSACCESS.EXE を取得対象に加える前から接続していた Access のセッションも、設定を一度保存すると調べ直しますを「取得待ち」に戻して調べ直します（対象外端末の変更・無効から有効への切り替えを反映するため）。
 
 取得対象を w3wp.exe・sqlplus.exe に絞る前に記録した、それ以外のプログラムの行の「取得待ち」「取得失敗」「終了済み」「不一致」「対象外（理由付き）」は、移行時（`SkipProcessInfoExceptIisAndSqlPlus`）に理由なしの「対象外」にしました。取得済みの行はそのまま残しています。
 

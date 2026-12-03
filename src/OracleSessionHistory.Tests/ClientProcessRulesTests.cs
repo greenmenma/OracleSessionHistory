@@ -78,6 +78,7 @@ public class ClientProcessRulesTests
     [InlineData("java -Durl=jdbc:oracle:thin:scott/tiger@host:1521:orcl -jar a.jar", "java -Durl=jdbc:oracle:thin:scott/********@host:1521:orcl -jar a.jar")]
     [InlineData("app.exe \"User Id=scott;Password=tiger;Data Source=db\"", "app.exe \"User Id=scott;Password=********;Data Source=db\"")]
     [InlineData("app.exe /pwd=tiger", "app.exe /pwd=********")]
+    [InlineData("MSACCESS.EXE \"D:\\a\\販売.accdb\" /wrkgrp x.mdw /user admin /pwd tiger", "MSACCESS.EXE \"D:\\a\\販売.accdb\" /wrkgrp x.mdw /user admin /pwd ********")]
     [InlineData("app.exe --password tiger --user scott", "app.exe --password ******** --user scott")]
     [InlineData("app.exe -password=tiger", "app.exe -password=********")]
     // 隠しすぎない（ファイルのパス・exp という単語）

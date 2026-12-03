@@ -41,7 +41,7 @@ export default function SessionDetailPanel({ id, onClose }: { id: number; onClos
             <dl className="props">
               <Prop label="アプリ" value={s.appName} />
               <Prop label="補足" value={s.appDetail} />
-              {/* 取得対象外のプログラム（w3wp.exe・sqlplus.exe 以外）など、理由の無い「対象外」は表示しない */}
+              {/* 取得対象外のプログラム（w3wp.exe・sqlplus.exe・MSACCESS.EXE 以外）など、理由の無い「対象外」は表示しない */}
               {(s.procInfoState !== 'NotApplicable' || s.procInfoError) && (
                 <Prop
                   label="プロセス情報"

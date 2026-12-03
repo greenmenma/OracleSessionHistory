@@ -14,6 +14,18 @@ public static partial class AppIdentifier
     /// </summary>
     public static readonly IReadOnlySet<string> LaunchedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sqlplus.exe" };
 
+    /// <summary>
+    /// 開いているファイルでアプリを区別する実行ファイルと、そのファイルの拡張子。
+    /// MSACCESS.EXE はどの .accdb を開いているかが業務アプリにあたる（コマンドラインで渡されたファイル。docs/process-info.md）。
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string[]> DocumentHosts = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["msaccess.exe"] = [".accdb", ".accde", ".accdr", ".mdb", ".mde", ".adp"],
+    };
+
+    /// <summary>「実行ファイル: 区別」の形のアプリ名で、下の段に分ける実行ファイル（実行元・開いているファイルで区別するもの）</summary>
+    private static bool IsSplitHost(string exe) => LaunchedTools.Contains(exe) || DocumentHosts.ContainsKey(exe);
+
     /// <summary>スクリプトを実行するシェル（実行元をさらにさかのぼる対象）と、そのスクリプトの拡張子</summary>
     private static readonly Dictionary<string, string[]> ScriptHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -60,9 +72,9 @@ public static partial class AppIdentifier
     {
         var app = appName.Trim();
         if (app.StartsWith(IisPrefix, StringComparison.Ordinal)) return ("w3wp.exe", NullIfEmpty(app[IisPrefix.Length..]));
-        // sqlplus.exe: 月次集計.bat（実行元でアプリを区別するツール）
+        // sqlplus.exe: 月次集計.bat（実行元でアプリを区別するツール）、MSACCESS.EXE: 販売.accdb（開いているファイル）
         var colon = app.IndexOf(": ", StringComparison.Ordinal);
-        if (colon > 0 && LaunchedTools.Contains(app[..colon])) return (app[..colon], NullIfEmpty(app[(colon + 2)..]));
+        if (colon > 0 && IsSplitHost(app[..colon])) return (app[..colon], NullIfEmpty(app[(colon + 2)..]));
         var prog = program?.Trim();
         // dotnet.exe で dll 名を確定した行など（取得対象を絞る前に記録したもの）
         if (!string.IsNullOrEmpty(prog) && !string.Equals(prog, app, StringComparison.OrdinalIgnoreCase)
@@ -81,13 +93,13 @@ public static partial class AppIdentifier
     {
         "w3wp.exe", "oracle.exe", "dotnet.exe", "java.exe", "javaw.exe", "JDBC Thin Client",
         "python.exe", "pythonw.exe", "node.exe", "perl.exe",
-        "cmd.exe", "powershell.exe", "pwsh.exe", "cscript.exe", "wscript.exe",
+        "cmd.exe", "powershell.exe", "pwsh.exe", "cscript.exe", "wscript.exe", "msaccess.exe",
     };
 
     /// <summary>
     /// 接続アプリ表の行（<see cref="SplitForTree"/> の実行ファイルと下の段）が、日本語名をアプリ単位で共通にするアプリなら、そのアプリ名を返す。
     /// 端末ごとの行で設定するもの（w3wp.exe・sqlplus.exe 等の実行ファイル、IIS のプール、sqlplus の実行元、不明）は null。
-    /// 例：販売管理.exe → 販売管理.exe、dotnet.exe の下の Api.dll → Api.dll、w3wp.exe の下の JuchuWeb → null
+    /// 例：販売管理.exe → 販売管理.exe、dotnet.exe の下の Api.dll → Api.dll、MSACCESS.EXE の下の 販売.accdb → 販売.accdb、w3wp.exe の下の JuchuWeb → null
     /// </summary>
     public static string? AppUnitName(string exe, string? sub)
     {
@@ -139,6 +151,10 @@ public static partial class AppIdentifier
             var (label, detail) = DescribeLauncher(ancestors);
             return ($"{name}: {label}", "実行元: " + detail);
         }
+
+        // MSACCESS.EXE は開いているファイル（Access を起動してから「開く」で開いた場合はコマンドラインに無く、区別できない）
+        if (DocumentHosts.TryGetValue(name, out var documentExtensions) && ScriptOf(p.CommandLine, documentExtensions) is { } document)
+            return ($"{name}: {ClientProcessRules.FileNameOf(document)}", document);
 
         var args = SplitCommandLine(p.CommandLine);
         if (name.Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))

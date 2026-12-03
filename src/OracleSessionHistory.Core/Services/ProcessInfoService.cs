@@ -231,9 +231,8 @@ public sealed class ProcessInfoService(
         }
     }
 
-    // 取得対象のプログラム（ClientProcessRules.InspectedPrograms と同じ。DB で絞り込むための小文字の値）
-    private const string W3wp = "w3wp.exe";
-    private const string SqlPlus = "sqlplus.exe";
+    // 取得対象のプログラム（ClientProcessRules.InspectedPrograms。DB で絞り込むための小文字の値）
+    private static readonly string[] InspectedLower = ClientProcessRules.InspectedPrograms.Select(p => p.ToLowerInvariant()).ToArray();
 
     /// <summary>
     /// 設定（対象外端末）を変更したとき、対象外にしていた接続中のクライアントセッションと
@@ -243,14 +242,14 @@ public sealed class ProcessInfoService(
     {
         var n = await db.Sessions
             .Where(s => s.IsConnected && s.ProcessKind == ProcessKinds.Client && s.ProcInfoState == ProcInfoStates.NotApplicable
-                        && (s.Program!.Trim().ToLower() == W3wp || s.Program!.Trim().ToLower() == SqlPlus))
+                        && InspectedLower.Contains(s.Program!.Trim().ToLower()))
             .ExecuteUpdateAsync(x => x
                 .SetProperty(s => s.ProcInfoState, ProcInfoStates.Pending)
                 .SetProperty(s => s.ProcInfoError, (string?)null), ct);
         var since = DateTime.Now - LinkUsageWindow;
         n += await db.DbLinkUsages
             .Where(u => u.LastSeenAt >= since && u.ProcInfoState == ProcInfoStates.NotApplicable
-                        && (u.Program!.Trim().ToLower() == W3wp || u.Program!.Trim().ToLower() == SqlPlus))
+                        && InspectedLower.Contains(u.Program!.Trim().ToLower()))
             .ExecuteUpdateAsync(x => x
                 .SetProperty(u => u.ProcInfoState, ProcInfoStates.Pending)
                 .SetProperty(u => u.ProcInfoError, (string?)null), ct);
