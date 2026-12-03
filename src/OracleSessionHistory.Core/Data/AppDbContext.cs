@@ -52,6 +52,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.LinkOriginApp).HasMaxLength(256);
             e.Property(x => x.LinkOriginSource).HasMaxLength(100);
             e.Property(x => x.LinkOriginUser).HasMaxLength(256);
+            // 接続アプリ表の集計のキーにする（DB・関数・DB Link の段）
+            e.Property(x => x.LinkOriginRoute).HasMaxLength(1000);
             e.HasIndex(x => new { x.LinkOriginMachine, x.LinkOriginApp });
             e.HasOne(x => x.Target).WithMany().HasForeignKey(x => x.TargetId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -109,6 +111,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.TargetId, x.LastSeenAt });
             e.HasIndex(x => x.MatchedSessionId);
             e.Property(x => x.DbLinkName).HasMaxLength(256);
+            e.Property(x => x.PlsqlEntry).HasMaxLength(400);
+            e.Property(x => x.PlsqlCurrent).HasMaxLength(400);
             e.Property(x => x.MatchType).HasMaxLength(30);
             e.Property(x => x.AppName).HasMaxLength(256);
             e.Property(x => x.ProcInfoState).HasMaxLength(20);

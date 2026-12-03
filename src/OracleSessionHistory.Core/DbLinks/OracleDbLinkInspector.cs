@@ -12,7 +12,8 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
 
     private const string SessionColumns = """
         s.inst_id, s.sid, s.serial# as serial, s.logon_time, s.username, s.schemaname, s.osuser, s.machine,
-        s.terminal, s.program, s.module, s.action, s.process, p.spid
+        s.terminal, s.program, s.module, s.action, s.process, p.spid,
+        s.plsql_entry_object_id, s.plsql_entry_subprogram_id, s.plsql_object_id, s.plsql_subprogram_id
         """;
 
     public async Task<IReadOnlyList<DbLinkInfo>> ListLinksAsync(string connectionString, CancellationToken ct)
@@ -119,7 +120,77 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             result.AddRange(rows.OfType<ObservedLinkUsage>());
         }
 
-        return new DbLinkUsageResult(result, warnings, hosts);
+        return new DbLinkUsageResult(await AddDetailsAsync(conn, result, warnings, ct), warnings, hosts);
+    }
+
+    /// <summary>
+    /// 利用元に付加情報を付ける（失敗しても警告にとどめ、利用元の記録は続ける）：
+    /// ・実行中の PL/SQL の名前（dba_procedures。関数経由の DB Link の経路に使う）
+    /// ・プロセス一致の行の SQL（実行中／直前の SQL。gv$sqlarea を参照している sql_id に絞る）
+    /// </summary>
+    private static async Task<List<ObservedLinkUsage>> AddDetailsAsync(OracleConnection conn, List<ObservedLinkUsage> rows, List<string> warnings, CancellationToken ct)
+    {
+        var ids = rows.SelectMany(r => new[] { r.PlsqlEntryId, r.PlsqlCurrentId }).OfType<(long, int)>().Select(x => x.Item1).Distinct().Take(500).ToList();
+        var names = new Dictionary<(long, int), string>();
+        if (ids.Count > 0)
+        {
+            var binds = string.Join(",", ids.Select((_, i) => $":o{i}"));
+            List<(long Obj, int Sub, string Name)>? found = null;
+            foreach (var view in new[] { "dba_procedures", "all_procedures" })
+            {
+                try
+                {
+                    found = await OracleDb.QueryAsync(conn,
+                        $"select object_id, subprogram_id, owner, object_name, procedure_name from {view} where object_id in ({binds})",
+                        r => (Obj: r.LongN("object_id") ?? 0, Sub: r.IntN("subprogram_id") ?? 0,
+                            Name: string.Join(".", new[] { r.Str("owner"), r.Str("object_name"), r.Str("procedure_name") }.Where(x => !string.IsNullOrEmpty(x)))),
+                        ct, 30, ids.Select((v, i) => new OracleParameter($"o{i}", v)).ToArray());
+                    break;
+                }
+                catch (OracleException ex) when (ex.Number == 942)
+                {
+                    // 権限が無ければ all_procedures で再試行（接続ユーザーから見える分だけ）
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    warnings.Add($"関数名: {ex.Message}");
+                    break;
+                }
+            }
+            if (found is null && !warnings.Any(w => w.StartsWith("関数名")))
+                warnings.Add($"関数名: dba_procedures を参照できないため、DB Link を使った関数を表示しません。{GrantHint(["dba_procedures"], conn)}");
+            foreach (var f in found ?? []) names.TryAdd((f.Obj, f.Sub), f.Name);
+        }
+
+        // プロセス一致の行は SQL テキストを持たないため、別に取る
+        var sqlIds = rows.Where(r => r.SqlText is null && r.SqlId is not null).Select(r => r.SqlId!).Distinct().Take(500).ToList();
+        var texts = new Dictionary<string, string>();
+        if (sqlIds.Count > 0)
+        {
+            var binds = string.Join(",", sqlIds.Select((_, i) => $":q{i}"));
+            try
+            {
+                foreach (var t in await OracleDb.QueryAsync(conn,
+                             $"select sql_id, dbms_lob.substr(sql_fulltext, 4000, 1) as sql_text from gv$sqlarea where sql_id in ({binds})",
+                             r => (Id: r.Str("sql_id")!, Text: r.Str("sql_text")), ct, 30, sqlIds.Select((v, i) => new OracleParameter($"q{i}", v)).ToArray()))
+                    if (t.Text is not null) texts.TryAdd(t.Id, t.Text);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                warnings.Add($"SQLテキスト: {ex.Message}");
+            }
+        }
+
+        return rows.Select(r => r with
+        {
+            PlsqlEntry = r.PlsqlEntryId is { } e ? NameOf(e) : null,
+            PlsqlCurrent = r.PlsqlCurrentId is { } c ? NameOf(c) : null,
+            SqlText = r.SqlText ?? (r.SqlId is not null ? texts.GetValueOrDefault(r.SqlId) : null),
+        }).ToList();
+
+        // 名前が分からない（権限が無い等）場合はオブジェクト ID で表示する
+        string NameOf((long Obj, int Sub) id) =>
+            names.GetValueOrDefault(id) ?? names.GetValueOrDefault((id.Obj, 0)) ?? names.GetValueOrDefault((id.Obj, 1)) ?? $"OBJECT_ID={id.Obj}";
     }
 
     /// <summary>参照できない（ORA-00942）ビューを返す。行は読まないため負荷は無い</summary>
@@ -185,5 +256,10 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
         ClientProcess = r.Str("process"),
         SqlId = r.Str("sql_id"),
         SqlText = r.Str("sql_text"),
+        PlsqlEntryId = PlsqlId(r, "plsql_entry_object_id", "plsql_entry_subprogram_id"),
+        PlsqlCurrentId = PlsqlId(r, "plsql_object_id", "plsql_subprogram_id"),
     };
+
+    private static (long, int)? PlsqlId(System.Data.IDataRecord r, string obj, string sub) =>
+        r.LongN(obj) is { } o and > 0 ? (o, r.IntN(sub) ?? 0) : null;
 }

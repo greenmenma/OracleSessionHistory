@@ -258,6 +258,12 @@ public sealed class CollectionService(
             row.ClientProcess = u.ClientProcess;
             row.SqlId = u.SqlId ?? row.SqlId;
             row.SqlText = u.SqlText ?? row.SqlText;
+            // 実行中の PL/SQL（観測した時に実行していなければ前回の値を残す。関数経由の DB Link の経路に使う）
+            if (u.PlsqlEntry is not null || u.PlsqlCurrent is not null)
+            {
+                row.PlsqlEntry = u.PlsqlEntry;
+                row.PlsqlCurrent = u.PlsqlCurrent;
+            }
             row.LastSeenAt = now;
             row.HitCount++;
             if (matchedBySession.TryGetValue((u.InstId, u.Sid, u.Serial, u.LogonTime), out var sessionId))

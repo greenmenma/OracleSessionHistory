@@ -13,26 +13,88 @@ public static class LinkOriginSync
 {
     private const int Chunk = 500;
 
-    /// <summary>指定したセッションの接続元を、最後に観測した利用元の値にする（利用元が無ければ null）</summary>
+    /// <summary>
+    /// 指定したセッションの接続元を、最後に観測した利用元の値にする（利用元が無ければ null）。
+    /// 経路（DB・関数・DB Link の段）も作り、接続元 DB が監視対象でもあれば、その監視対象のセッションの接続元までさかのぼる（<see cref="LinkRoute.Resolve"/>）。
+    /// </summary>
     public static async Task<int> RefreshAsync(AppDbContext db, IReadOnlyCollection<long> sessionIds, CancellationToken ct)
     {
         var n = 0;
         foreach (var chunk in sessionIds.Distinct().Chunk(Chunk))
         {
-            n += await db.Sessions
-                .Where(s => chunk.Contains(s.Id))
-                .ExecuteUpdateAsync(x => x
-                    .SetProperty(s => s.LinkOriginMachine, s => s.DbLinkOrigins
-                        .OrderByDescending(u => u.LastSeenAt).ThenByDescending(u => u.Id).Select(u => u.Machine).FirstOrDefault())
-                    .SetProperty(s => s.LinkOriginApp, s => s.DbLinkOrigins
-                        .OrderByDescending(u => u.LastSeenAt).ThenByDescending(u => u.Id).Select(u => u.AppName).FirstOrDefault())
-                    .SetProperty(s => s.LinkOriginSource, s => s.DbLinkOrigins
-                        .OrderByDescending(u => u.LastSeenAt).ThenByDescending(u => u.Id).Select(u => u.LinkSource!.Name).FirstOrDefault())
-                    .SetProperty(s => s.LinkOriginUser, s => s.DbLinkOrigins
-                        .OrderByDescending(u => u.LastSeenAt).ThenByDescending(u => u.Id).Select(u => u.ProcOwner ?? u.OsUser).FirstOrDefault()), ct);
+            var usages = await db.DbLinkUsages.AsNoTracking()
+                .Where(u => u.MatchedSessionId != null && chunk.Contains(u.MatchedSessionId.Value))
+                .Select(u => new UsageRow(u.Id, u.MatchedSessionId!.Value, u.LastSeenAt, u.LinkSourceId, u.LinkSource!.Name, u.LinkSource.SourceTargetId,
+                    u.LinkSource.SelectedLinks, u.DbLinkName, u.InstId, u.Sid, u.Serial, u.LogonTime, u.Machine, u.AppName, u.ProcOwner ?? u.OsUser,
+                    u.PlsqlEntry, u.PlsqlCurrent, u.SqlText))
+                .ToListAsync(ct);
+            var bySession = usages.GroupBy(u => u.SessionId).ToDictionary(g => g.Key, g => g.ToList());
+
+            // 接続元 DB が監視対象でもある利用元：その監視対象の同じセッション（キーが同じもの）
+            var latest = bySession.Values.Select(Latest).ToList();
+            var upstreamTargets = latest.Where(u => u.SourceTargetId is not null).Select(u => u.SourceTargetId!.Value).Distinct().ToList();
+            var upstream = new Dictionary<(int, int, int, int, DateTime), UpstreamSessionFacts>();
+            if (upstreamTargets.Count > 0)
+            {
+                var sids = latest.Where(u => u.SourceTargetId is not null).Select(u => u.Sid).Distinct().ToList();
+                var rows = await db.Sessions.AsNoTracking()
+                    .Where(s => upstreamTargets.Contains(s.TargetId) && sids.Contains(s.Sid))
+                    .Select(s => new
+                    {
+                        s.TargetId, s.InstId, s.Sid, s.Serial, s.LogonTime,
+                        Facts = new UpstreamSessionFacts(s.Machine, s.AppName, s.ProcOwner ?? s.OsUser, s.LastSqlText,
+                            s.LinkOriginMachine, s.LinkOriginApp, s.LinkOriginUser, s.LinkOriginRoute, s.LinkOriginSql),
+                    })
+                    .ToListAsync(ct);
+                foreach (var r in rows) upstream.TryAdd((r.TargetId, r.InstId, r.Sid, r.Serial, r.LogonTime), r.Facts);
+            }
+
+            var current = await db.Sessions.AsNoTracking().Where(s => chunk.Contains(s.Id))
+                .Select(s => new { s.Id, Origin = new LinkOrigin(s.LinkOriginMachine, s.LinkOriginApp, s.LinkOriginUser, s.LinkOriginRoute, s.LinkOriginSql), s.LinkOriginSource })
+                .ToListAsync(ct);
+            foreach (var c in current)
+            {
+                LinkOrigin origin;
+                string? sourceName;
+                if (bySession.TryGetValue(c.Id, out var list))
+                {
+                    var u = Latest(list);
+                    // 同じ接続元セッションの行（SQL 一致の行）から、DB Link の名前・関数・SQL を補う
+                    var same = list.Where(x => x.LinkSourceId == u.LinkSourceId && x.InstId == u.InstId && x.Sid == u.Sid && x.Serial == u.Serial && x.LogonTime == u.LogonTime)
+                        .OrderByDescending(x => x.LastSeenAt).ThenByDescending(x => x.Id).ToList();
+                    var facts = new LinkUsageFacts(u.Machine?.Trim(), u.AppName, u.User, u.SourceName,
+                        same.Select(x => x.PlsqlEntry).FirstOrDefault(x => x is not null),
+                        same.Select(x => x.PlsqlCurrent).FirstOrDefault(x => x is not null),
+                        LinkRoute.LinkNameOf(same.Select(x => x.DbLinkName), u.SelectedLinks),
+                        same.Select(x => x.SqlText).FirstOrDefault(x => x is not null));
+                    UpstreamSessionFacts? up = null;
+                    if (u.SourceTargetId is { } tid) upstream.TryGetValue((tid, u.InstId, u.Sid, u.Serial, u.LogonTime), out up);
+                    origin = LinkRoute.Resolve(facts, up);
+                    sourceName = u.SourceName;
+                }
+                else
+                {
+                    origin = new LinkOrigin(null, null, null, null, null);
+                    sourceName = null;
+                }
+                if (origin == c.Origin && sourceName == c.LinkOriginSource) continue;
+                n += await db.Sessions.Where(s => s.Id == c.Id).ExecuteUpdateAsync(x => x
+                    .SetProperty(s => s.LinkOriginMachine, origin.Machine)
+                    .SetProperty(s => s.LinkOriginApp, origin.App)
+                    .SetProperty(s => s.LinkOriginUser, origin.User)
+                    .SetProperty(s => s.LinkOriginRoute, origin.Route)
+                    .SetProperty(s => s.LinkOriginSql, origin.Sql)
+                    .SetProperty(s => s.LinkOriginSource, sourceName), ct);
+            }
         }
         return n;
+
+        static UsageRow Latest(List<UsageRow> rows) => rows.OrderByDescending(u => u.LastSeenAt).ThenByDescending(u => u.Id).First();
     }
+
+    private sealed record UsageRow(long Id, long SessionId, DateTime LastSeenAt, int LinkSourceId, string SourceName, int? SourceTargetId,
+        List<string> SelectedLinks, string DbLinkName, int InstId, int Sid, int Serial, DateTime LogonTime, string? Machine, string AppName, string? User,
+        string? PlsqlEntry, string? PlsqlCurrent, string? SqlText);
 
     /// <summary>
     /// 利用元が無くなったセッション（DB Link 接続元の削除・保持期間による利用元の削除の後）の接続元を外す。
@@ -45,7 +107,9 @@ public static class LinkOriginSync
                 .SetProperty(s => s.LinkOriginMachine, (string?)null)
                 .SetProperty(s => s.LinkOriginApp, (string?)null)
                 .SetProperty(s => s.LinkOriginSource, (string?)null)
-                .SetProperty(s => s.LinkOriginUser, (string?)null), ct);
+                .SetProperty(s => s.LinkOriginUser, (string?)null)
+                .SetProperty(s => s.LinkOriginRoute, (string?)null)
+                .SetProperty(s => s.LinkOriginSql, (string?)null), ct);
 
     /// <summary>
     /// この接続元 DB の利用元のうち、紐付けた監視対象側のセッションの端末（MACHINE）が接続元 DB のサーバーでないものを整理する

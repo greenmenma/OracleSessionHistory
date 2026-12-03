@@ -274,6 +274,39 @@ public sealed class CollectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 接続元DBが監視対象ならそのセッションのアプリまでさかのぼり経路に関数を入れる()
+    {
+        int kikanId;
+        using (var db = _factory.CreateDbContext())
+        {
+            // 接続元 DB（基幹DB）も監視対象で、利用元と同じセッションのアプリをプロセス情報で特定済み
+            var kikan = new MonitorTarget { Name = "基幹DB", Provider = "Fake", ConnectionString = "k", IntervalSeconds = 5 };
+            db.Targets.Add(kikan);
+            await db.SaveChangesAsync();
+            kikanId = kikan.Id;
+            db.Sessions.Add(new TrackedSession
+            {
+                TargetId = kikanId, InstId = 1, Sid = 77, Serial = 7, LogonTime = new DateTime(2026, 11, 4, 8, 0, 0), Machine = "KIKAN-AP01",
+                Program = "w3wp.exe", AppName = "IIS: JuchuWeb", ProcOwner = @"IIS APPPOOL\JuchuWeb", ProcessKind = ProcessKinds.Client,
+                ProcInfoState = ProcInfoStates.Resolved, FirstSeenAt = DateTime.Now, LastSeenAt = DateTime.Now,
+            });
+            db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y", SourceTargetId = kikanId, SelectedLinks = ["PUBLIC.KOUKAI_LINK"] });
+            await db.SaveChangesAsync();
+        }
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410")];
+        await _service.PollSessionsAsync(_targetId, default);
+        _inspector.PlsqlEntry = "JUCHU.PKG_ORDER.REGISTER";
+
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        using var db2 = _factory.CreateDbContext();
+        var s = await db2.Sessions.SingleAsync(x => x.TargetId == _targetId);
+        Assert.Equal(("IIS: JuchuWeb", "KIKAN-AP01", @"IIS APPPOOL\JuchuWeb"), (s.LinkOriginApp, s.LinkOriginMachine, s.LinkOriginUser));
+        Assert.Equal("基幹DB → 関数 JUCHU.PKG_ORDER.REGISTER → DB Link KOUKAI_LINK", LinkRoute.Describe(LinkRoute.Decode(s.LinkOriginRoute)));
+        Assert.Equal("select * from T@KOUKAI_LINK", s.LinkOriginSql);
+    }
+
+    [Fact]
     public async Task DBLink接続元のクライアントPIDと仮のアプリ名を記録する()
     {
         _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410")];
@@ -459,6 +492,7 @@ public sealed class CollectionServiceTests : IDisposable
 
         public List<string> Warnings { get; } = [];
         public List<string>? Hosts { get; set; }
+        public string? PlsqlEntry { get; set; }
 
         public Task<DbLinkUsageResult> FindUsagesAsync(LinkSource source, IReadOnlyCollection<string> processIds, CancellationToken ct)
         {
@@ -468,7 +502,7 @@ public sealed class CollectionServiceTests : IDisposable
                 DbLinkName = DbLinkMatchTypes.ProcessOnlyLinkName, MatchType = DbLinkMatchTypes.Process,
                 InstId = 1, Sid = 77, Serial = 7, LogonTime = new DateTime(2026, 11, 4, 8, 0, 0),
                 Machine = "KIKAN-AP01", Program = "受注入力.exe", Module = "受注", ServerProcess = ServerProcess, ClientProcess = "5120:88",
-                OsUser = "yamada",
+                OsUser = "yamada", PlsqlEntry = PlsqlEntry,
             };
             List<ObservedLinkUsage> list = [u];
             if (source.SelectedLinks.Count > 0)

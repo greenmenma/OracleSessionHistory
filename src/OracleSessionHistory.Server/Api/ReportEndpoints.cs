@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using OracleSessionHistory.Core.Data;
+using OracleSessionHistory.Core.DbLinks;
 using OracleSessionHistory.Core.Entities;
 using OracleSessionHistory.Core.Processes;
 using OracleSessionHistory.Server.Support;
@@ -32,12 +33,19 @@ public sealed record NameCount(string Name, int Count);
 /// <param name="PathAssignees">アプリ別の行の担当者（経路とその上の段に設定した人。端末別は null）</param>
 /// <param name="LastSql">最後に実行された SQL（この行のセッションのうち、最後に確認したセッションが実行中／直前に実行した SQL。収集時に取得したもの）</param>
 /// <param name="LastSqlAt">その SQL を確認した時刻（セッションを最後に確認した時刻）</param>
+/// <param name="Routes">アプリからの経路（アプリ → SQL → DB → 関数 → DB Link → 監視対象。下の段の無い行のみ。件数の多い順）</param>
 public sealed record ConnectionCountNode(
     string Kind, string Label, string? Detail, IReadOnlyList<string> Owners, int Connected, DateTime? LastSeenAt,
     int Today, int D1, int D2, int D3, int D4, int D5, int D6, int Month1, int Month2,
     IReadOnlyList<string> AuditPeriods, IReadOnlyDictionary<string, string>? Open, IReadOnlyList<ConnectionCountNode> Children,
     string Key = "", NodeNoteDto? Note = null, string? NoteKey = null, string? NameKey = null,
-    IReadOnlyList<AssigneeDto>? PathAssignees = null, string? LastSql = null, DateTime? LastSqlAt = null);
+    IReadOnlyList<AssigneeDto>? PathAssignees = null, string? LastSql = null, DateTime? LastSqlAt = null,
+    IReadOnlyList<RouteDto>? Routes = null);
+
+/// <summary>アプリからの経路（同じ経路のセッションをまとめたもの）</summary>
+/// <param name="Hops">段（<see cref="RouteHopKinds"/>）。SQL の段の補足は最後に確認した SQL</param>
+/// <param name="Count">2 ヶ月（本日〜1ヶ月・1ヶ月〜2ヶ月）のログオン数</param>
+public sealed record RouteDto(IReadOnlyList<RouteHop> Hops, int Count, int Connected, DateTime LastSeenAt);
 
 /// <summary>監視対象ごとの監査証跡の取得状況（接続アプリ表の注記用）。From〜LastDay（両端を含む）の端末の件数は監査の件数</summary>
 public sealed record AuditCoverage(string TargetName, DateTime? From, DateTime? LastDay, DateTime? FetchedAt, string? Error);
@@ -164,8 +172,10 @@ public static class ReportEndpoints
         string? Machine, string? Program, string AppName, string? LinkSource, string? OriginMachine, string? OriginApp,
         string? AppDetail, string? Owner, int Connected, DateTime LastSeenAt,
         int Today, int D1, int D2, int D3, int D4, int D5, int D6, int Month1, int Month2,
-        string? LastSql = null, DateTime? LastSqlAt = null)
+        string? LastSql = null, DateTime? LastSqlAt = null, int TargetId = 0, string? Route = null, string? OriginSql = null)
     {
+        /// <summary>監視対象の名前（経路の最後の段。集計後に付ける）</summary>
+        public string TargetName { get; init; } = "";
         public bool Linked => OriginApp is not null;
         public int[] Counts => [Today, D1, D2, D3, D4, D5, D6, Month1, Month2];
     }
@@ -185,7 +195,9 @@ public static class ReportEndpoints
         AppDbContext db, int? targetId, string? q, DateTime today, CancellationToken ct)
     {
         var b = Buckets.Create(today);
-        var raws = await ConnectionCountsQuery(db, targetId, q, today).ToListAsync(ct);
+        var targetNames = await db.Targets.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name, ct);
+        var raws = (await ConnectionCountsQuery(db, targetId, q, today).ToListAsync(ct))
+            .Select(r => r with { TargetName = targetNames.GetValueOrDefault(r.TargetId) ?? $"#{r.TargetId}" }).ToList();
         var historyDays = await MachineDaysQuery(db, targetId, q, today).ToListAsync(ct);
 
         var targets = await db.Targets.AsNoTracking()
@@ -473,8 +485,32 @@ public static class ReportEndpoints
         }
         var (lastSql, lastSqlAt) = LastSqlOf(rows);
         return new ConnectionCountNode(kind, label, detail, OwnersOf(rows), rows.Sum(r => r.Connected), rows.Max(r => r.LastSeenAt),
-            v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], [], open, children, LastSql: lastSql, LastSqlAt: lastSqlAt);
+            v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], [], open, children, LastSql: lastSql, LastSqlAt: lastSqlAt,
+            Routes: children.Count == 0 ? RoutesOf(rows) : null);
     }
+
+    /// <summary>
+    /// アプリからの経路（件数の多い順）。直接の接続は「アプリ（端末）→ SQL → 監視対象」、
+    /// DB Link 経由は「接続元のアプリ（端末）→ SQL → DB Link 接続元 → 関数 → DB Link → … → 監視対象」（<see cref="LinkRoute.Full"/>）
+    /// </summary>
+    internal static List<RouteDto> RoutesOf(IEnumerable<ConnectionCountRaw> rows) =>
+        rows.GroupBy(r => r.Linked
+                ? (r.TargetName, App: r.OriginApp!, Machine: MachineKey(r.OriginMachine), Route: r.Route ?? LegacyRoute(r))
+                : (r.TargetName, App: r.AppName, Machine: MachineKey(r.Machine), Route: (string?)null))
+            .Select(g =>
+            {
+                var last = g.MaxBy(r => r.LastSeenAt)!;
+                var sql = g.Where(r => (r.Linked ? r.OriginSql : r.LastSql) is not null).MaxBy(r => r.LastSqlAt ?? r.LastSeenAt) is { } s
+                    ? (s.Linked ? s.OriginSql : s.LastSql) : null;
+                var machine = last.Linked ? last.OriginMachine : last.Machine;
+                return new RouteDto(LinkRoute.Full(g.Key.App, machine, sql, g.Key.Route, g.Key.TargetName),
+                    g.Sum(r => r.Month1 + r.Month2), g.Sum(r => r.Connected), g.Max(r => r.LastSeenAt));
+            })
+            .OrderByDescending(r => r.Count).ThenByDescending(r => r.LastSeenAt).ToList();
+
+    /// <summary>経路の列を記録する前の DB Link 経由のセッション：DB Link 接続元 → DB Link（関数・名前は分からない）</summary>
+    private static string? LegacyRoute(ConnectionCountRaw r) =>
+        LinkRoute.Encode(LinkRoute.Hop(r.LinkSource ?? SessionEndpoints.UnknownMachine, null, null, null));
 
     /// <summary>行のセッションのうち、最後に確認したセッションの SQL（SQL を取得していないセッションは除く）</summary>
     private static (string? Sql, DateTime? At) LastSqlOf(IEnumerable<ConnectionCountRaw> rows) =>
@@ -521,6 +557,9 @@ public static class ReportEndpoints
                 s.LinkOriginApp,
                 // 実行ユーザ。DB Link 経由は接続元の実行ユーザ（DB サーバー側の OSUSER ではない）
                 Owner = s.LinkOriginApp != null ? s.LinkOriginUser : s.ProcOwner ?? s.OsUser,
+                // アプリからの経路（監視対象・DB Link 経由の途中の段）
+                s.TargetId,
+                Route = s.LinkOriginApp != null ? s.LinkOriginRoute : null,
             })
             .Select(gr => new ConnectionCountRaw(
                 gr.Key.Machine, gr.Key.Program, gr.Key.AppName, gr.Key.LinkSource, gr.Key.OriginMachine, gr.Key.LinkOriginApp,
@@ -539,7 +578,11 @@ public static class ReportEndpoints
                 // 最後に実行された SQL：グループ内で最後に確認したセッション（SQL を取得したもの）の SQL
                 gr.Where(s => s.LastSqlText != null).OrderByDescending(s => s.LastSeenAt).ThenByDescending(s => s.Id)
                     .Select(s => s.LastSqlText).FirstOrDefault(),
-                gr.Where(s => s.LastSqlText != null).Max(s => (DateTime?)s.LastSeenAt)));
+                gr.Where(s => s.LastSqlText != null).Max(s => (DateTime?)s.LastSeenAt),
+                gr.Key.TargetId, gr.Key.Route,
+                // DB Link 経由：接続元のアプリが実行した SQL
+                gr.Where(s => s.LinkOriginSql != null).OrderByDescending(s => s.LastSeenAt).ThenByDescending(s => s.Id)
+                    .Select(s => s.LinkOriginSql).FirstOrDefault()));
     }
 
     /// <summary>端末の行の件数（監視対象 × 端末 × 日。DB Link 経由も DB サーバーの端末として数える）</summary>

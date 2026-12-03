@@ -8,14 +8,16 @@ namespace OracleSessionHistory.Server.Api;
 
 public sealed record LinkSourceDto(
     int Id, int TargetId, string Name, string Provider, string ConnectionString, bool Enabled, List<string> SelectedLinks,
-    DateTime? LastPollAt, DateTime? LastSuccessAt, string? LastError)
+    DateTime? LastPollAt, DateTime? LastSuccessAt, string? LastError, int? SourceTargetId)
 {
     public static LinkSourceDto From(LinkSource l) => new(
         l.Id, l.TargetId, l.Name, l.Provider, ConnectionStringMasker.MaskPassword(l.ConnectionString), l.Enabled, l.SelectedLinks,
-        l.LastPollAt, l.LastSuccessAt, l.LastError);
+        l.LastPollAt, l.LastSuccessAt, l.LastError, l.SourceTargetId);
 }
 
-public sealed record LinkSourceInput(string Name, string Provider, string ConnectionString, bool Enabled, List<string>? SelectedLinks);
+/// <param name="SourceTargetId">接続元 DB が監視対象でもある場合、その監視対象（多段の DB Link の経路をアプリまでさかのぼる）</param>
+public sealed record LinkSourceInput(string Name, string Provider, string ConnectionString, bool Enabled, List<string>? SelectedLinks,
+    int? SourceTargetId = null);
 
 public sealed record ListLinksInput(string Provider, string ConnectionString, int? LinkSourceId);
 
@@ -26,7 +28,7 @@ public sealed record DbLinkUsageDto(
     DateTime FirstSeenAt, DateTime LastSeenAt, int HitCount,
     string? ClientProcess, string AppName, string? AppDetail, string ProcInfoState, string? ProcInfoError, DateTime? ProcInfoAt,
     string? ProcName, string? ProcPath, string? ProcCommandLine, string? ProcOwner, DateTime? ProcStartedAt, string? ProcParentName,
-    string? IisAppPool, string? IisSite)
+    string? IisAppPool, string? IisSite, string? PlsqlEntry, string? PlsqlCurrent)
 {
     public static DbLinkUsageDto From(DbLinkUsage u, string linkSourceName) => new(
         u.Id, u.LinkSourceId, linkSourceName, u.DbLinkName, u.MatchType, u.InstId, u.Sid, u.Serial,
@@ -35,7 +37,7 @@ public sealed record DbLinkUsageDto(
         u.FirstSeenAt, u.LastSeenAt, u.HitCount,
         u.ClientProcess, u.AppName, u.AppDetail, u.ProcInfoState, u.ProcInfoError, u.ProcInfoAt,
         u.ProcName, u.ProcPath, u.ProcCommandLine, u.ProcOwner, u.ProcStartedAt, u.ProcParentName,
-        u.IisAppPool, u.IisSite);
+        u.IisAppPool, u.IisSite, u.PlsqlEntry, u.PlsqlCurrent);
 }
 
 /// <summary>DB Link 接続元の設定・利用状況の API</summary>
@@ -53,6 +55,8 @@ public static class LinkEndpoints
         {
             if (!await db.Targets.AnyAsync(t => t.Id == targetId)) return Results.NotFound();
             if (Validate(input) is { } err) return Results.ValidationProblem(err);
+            if (input.SourceTargetId is { } st && !await db.Targets.AnyAsync(t => t.Id == st))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["sourceTargetId"] = ["接続元の監視対象がありません"] });
             var now = DateTime.Now;
             var l = new LinkSource { TargetId = targetId, CreatedAt = now };
             Apply(input, l, now);
@@ -64,6 +68,8 @@ public static class LinkEndpoints
         g.MapPut("/link-sources/{id:int}", async (int id, LinkSourceInput input, AppDbContext db) =>
         {
             if (Validate(input) is { } err) return Results.ValidationProblem(err);
+            if (input.SourceTargetId is { } st && !await db.Targets.AnyAsync(t => t.Id == st))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["sourceTargetId"] = ["接続元の監視対象がありません"] });
             var l = await db.LinkSources.FindAsync(id);
             if (l is null) return Results.NotFound();
             Apply(input, l, DateTime.Now);
@@ -106,6 +112,8 @@ public static class LinkEndpoints
         l.ConnectionString = ConnectionStringMasker.Merge(input.ConnectionString, l.ConnectionString);
         l.Enabled = input.Enabled;
         l.SelectedLinks = input.SelectedLinks?.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList() ?? [];
+        // 自分自身（DB Link の先の監視対象）は接続元にできない
+        l.SourceTargetId = input.SourceTargetId == l.TargetId ? null : input.SourceTargetId;
         l.UpdatedAt = now;
     }
 

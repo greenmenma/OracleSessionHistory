@@ -19,6 +19,12 @@ public class LinkSource
     /// <summary>監視する DB Link 名（OWNER.DB_LINK 形式。PUBLIC の場合は PUBLIC.DB_LINK）</summary>
     public List<string> SelectedLinks { get; set; } = [];
 
+    /// <summary>
+    /// 接続元 DB が監視対象でもある場合、その監視対象（多段の DB Link で、接続元 DB 上のセッションをその監視対象のセッションとつなぎ、
+    /// 経路をアプリまでさかのぼる）。監視対象の削除時は外す（外部キーにしない。SQL Server の連鎖削除の経路が重なるため）
+    /// </summary>
+    public int? SourceTargetId { get; set; }
+
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 

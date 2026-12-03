@@ -31,6 +31,13 @@ public sealed record ObservedLinkUsage
     public string? ClientProcess { get; init; }
     public string? SqlId { get; init; }
     public string? SqlText { get; init; }
+    /// <summary>アプリが呼び出した最上位の PL/SQL（所有者.パッケージ.サブプログラム）。PL/SQL を実行していなければ null</summary>
+    public string? PlsqlEntry { get; init; }
+    /// <summary>実行中の PL/SQL（DB Link を使っている関数等）</summary>
+    public string? PlsqlCurrent { get; init; }
+    /// <summary>gv$session の PL/SQL のオブジェクト ID・サブプログラム ID（名前を引くまでの一時的な値）</summary>
+    public (long ObjectId, int SubprogramId)? PlsqlEntryId { get; init; }
+    public (long ObjectId, int SubprogramId)? PlsqlCurrentId { get; init; }
 }
 
 /// <summary>DB Link 利用元の検索結果</summary>
