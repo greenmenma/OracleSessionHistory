@@ -216,6 +216,64 @@ public sealed class CollectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task DBLink接続元DBとは別のサーバーからの同じSPIDには紐付けない()
+    {
+        // 監視対象側の ORACLE.EXE（PC1 からの DB Link）の process と、接続元 DB（DBSRV01）のセッションの SPID が偶然同じ
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410")];
+        await _service.PollSessionsAsync(_targetId, default);
+        using (var db = _factory.CreateDbContext())
+        {
+            db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y" });
+            await db.SaveChangesAsync();
+        }
+        _inspector.Hosts = ["DBSRV01"];
+
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        using (var db2 = _factory.CreateDbContext())
+        {
+            Assert.Empty(await db2.DbLinkUsages.ToListAsync());
+            Assert.Null((await db2.Sessions.SingleAsync()).LinkOriginApp);
+        }
+
+        // 接続元 DB のサーバー（ドメイン付きの表記）からの接続なら紐付ける
+        _inspector.Hosts = ["pc1.corp.local"];
+        await _service.PollLinkSourcesAsync(_targetId, default);
+        using var db3 = _factory.CreateDbContext();
+        Assert.Equal("受注入力.exe", (await db3.Sessions.SingleAsync()).LinkOriginApp);
+    }
+
+    [Fact]
+    public async Task 過去に別のサーバーからのセッションへ紐付けた利用元を整理する()
+    {
+        // サーバー名を照合する前（Hosts 不明）に PC1 からのセッションへ紐付けた
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410")];
+        await _service.PollSessionsAsync(_targetId, default);
+        using (var db = _factory.CreateDbContext())
+        {
+            db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y", SelectedLinks = ["PUBLIC.KOUKAI_LINK"] });
+            await db.SaveChangesAsync();
+        }
+        await _service.PollLinkSourcesAsync(_targetId, default);
+        using (var db = _factory.CreateDbContext())
+        {
+            Assert.Equal(2, await db.DbLinkUsages.CountAsync(u => u.MatchedSessionId != null));
+            Assert.Equal("受注入力.exe", (await db.Sessions.SingleAsync()).LinkOriginApp);
+        }
+
+        // 接続元 DB のサーバーは DBSRV01 と分かった（この回の検索結果は照合で除かれ、過去の紐付けも外す）
+        _inspector.Hosts = ["DBSRV01"];
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        using var db2 = _factory.CreateDbContext();
+        // プロセス一致だけの利用元は消し、SQL 一致の利用元は紐付けだけ外す
+        var rest = await db2.DbLinkUsages.SingleAsync();
+        Assert.Equal(DbLinkMatchTypes.Sql, rest.MatchType);
+        Assert.Null(rest.MatchedSessionId);
+        Assert.Null((await db2.Sessions.SingleAsync()).LinkOriginApp);
+    }
+
+    [Fact]
     public async Task DBLink接続元のクライアントPIDと仮のアプリ名を記録する()
     {
         _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410")];
@@ -400,6 +458,7 @@ public sealed class CollectionServiceTests : IDisposable
             Task.FromResult<IReadOnlyList<DbLinkInfo>>([]);
 
         public List<string> Warnings { get; } = [];
+        public List<string>? Hosts { get; set; }
 
         public Task<DbLinkUsageResult> FindUsagesAsync(LinkSource source, IReadOnlyCollection<string> processIds, CancellationToken ct)
         {
@@ -414,7 +473,7 @@ public sealed class CollectionServiceTests : IDisposable
             List<ObservedLinkUsage> list = [u];
             if (source.SelectedLinks.Count > 0)
                 list.Add(u with { DbLinkName = "PUBLIC.KOUKAI_LINK", MatchType = DbLinkMatchTypes.Sql, SqlText = "select * from T@KOUKAI_LINK" });
-            return Task.FromResult(new DbLinkUsageResult(list, Warnings.ToList()));
+            return Task.FromResult(new DbLinkUsageResult(list, Warnings.ToList(), Hosts));
         }
     }
 }

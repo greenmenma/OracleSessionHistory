@@ -11,11 +11,11 @@ public static partial class ClientProcessRules
     public static readonly TimeSpan StartTolerance = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// プロセス情報を取得するプログラム（gv$session.program）。IIS（プールの区別）と sqlplus.exe（実行元の区別）だけを調べる。
-    /// それ以外は PROGRAM でアプリを表示し、接続元サーバーに問い合わせない。
+    /// プロセス情報を取得するプログラム（gv$session.program）。IIS（プールの区別）・sqlplus.exe（実行元の区別）・
+    /// MSACCESS.EXE（開いているファイルの区別）だけを調べる。それ以外は PROGRAM でアプリを表示し、接続元サーバーに問い合わせない。
     /// </summary>
     public static readonly IReadOnlySet<string> InspectedPrograms =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "w3wp.exe", "sqlplus.exe" };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "w3wp.exe", "sqlplus.exe", "msaccess.exe" };
 
     /// <summary>プロセス情報を取得する対象のプログラムか</summary>
     public static bool IsInspectedProgram(string? program) =>
