@@ -261,6 +261,10 @@ export interface ConnectionCountNode extends PeriodCounts {
   nameKey: string | null
   /** アプリ別の行の担当者（経路とその上の段に設定した人。端末別は null） */
   pathAssignees: Assignee[] | null
+  /** 最後に実行された SQL（この行のセッションのうち最後に確認したセッションの、実行中／直前の SQL。取得していなければ null） */
+  lastSql: string | null
+  /** その SQL を確認した時刻 */
+  lastSqlAt: string | null
 }
 
 /** 接続アプリ表の表示：端末別（端末 → 実行ファイル → アプリの木）・アプリ別（同じ名前のアプリを 1 行にした一覧。children は経路） */

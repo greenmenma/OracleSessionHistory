@@ -151,14 +151,14 @@ public sealed class ApiQueryTests : IDisposable
     }
 
     private void AddSql(string machine, string program, string app, DateTime logon, string? origin = null, string? originApp = null,
-        string? source = null, string? user = null, string? originUser = null)
+        string? source = null, string? user = null, string? originUser = null, string? sql = null)
     {
         _db.Sessions.Add(new TrackedSession
         {
             TargetId = _targetId, InstId = 1, Sid = ++_sid, Serial = 1, LogonTime = logon, Machine = machine, Program = program,
             AppName = app, ProcessKind = originApp is null && program != "ORACLE.EXE" ? ProcessKinds.Client : ProcessKinds.DbLinkSuspect,
             LinkOriginMachine = origin, LinkOriginApp = originApp, LinkOriginSource = source, OsUser = user, LinkOriginUser = originUser,
-            FirstSeenAt = logon, LastSeenAt = logon.AddMinutes(1),
+            FirstSeenAt = logon, LastSeenAt = logon.AddMinutes(1), LastSqlText = sql,
         });
         _db.SaveChanges();
     }
@@ -188,6 +188,30 @@ public sealed class ApiQueryTests : IDisposable
         Assert.Equal(["cmd.exe", "日次.bat", "(実行元不明)"], Find(nodes, "APP01", "sqlplus.exe").Children.Select(c => c.Label));
         Assert.Empty(Find(nodes, "APP01", "販売管理.exe").Children);
         Assert.Equal("IIS: Pool1", Find(nodes, "APP01", "w3wp.exe", "Pool1").Open!["app"]);
+    }
+
+    [Fact]
+    public async Task 各段に最後に確認したセッションのSQLを出す()
+    {
+        var t = Today.AddHours(9);
+        AddSql("APP01", "w3wp.exe", "IIS: Pool1", t, sql: "select 1 from dual");
+        AddSql("APP01", "w3wp.exe", "IIS: Pool1", t.AddHours(2), sql: "update T set x = 1");
+        AddSql("APP01", "w3wp.exe", "IIS: Pool1", t.AddHours(3)); // SQL を取得していないセッションは除く
+        AddSql("APP01", "w3wp.exe", "IIS: Pool2", t.AddHours(1), sql: "select * from U");
+        AddSql("APP01", "販売管理.exe", "販売管理.exe", t);
+
+        var (nodes, _) = await ReportEndpoints.QueryConnectionTreeAsync(_db, null, null, Today, default);
+
+        var pool1 = Find(nodes, "APP01", "w3wp.exe", "Pool1");
+        Assert.Equal("update T set x = 1", pool1.LastSql);
+        Assert.Equal(t.AddHours(2).AddMinutes(1), pool1.LastSqlAt);
+        Assert.Equal("select * from U", Find(nodes, "APP01", "w3wp.exe", "Pool2").LastSql);
+        Assert.Equal("update T set x = 1", Find(nodes, "APP01", "w3wp.exe").LastSql);
+        Assert.Equal("update T set x = 1", Find(nodes, "APP01").LastSql);
+        Assert.Null(Find(nodes, "APP01", "販売管理.exe").LastSql);
+
+        var app = ReportEndpoints.ToAppView(nodes, new Dictionary<string, NodeNoteDto>());
+        Assert.Equal("select * from U", app.Single(n => n.Label == "Pool2").LastSql);
     }
 
     [Fact]

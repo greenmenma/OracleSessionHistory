@@ -20,8 +20,8 @@ const columns: { key: CountKey; label: string; period: string }[] = [
   { key: 'month2', label: '1ヶ月〜2ヶ月', period: 'month2Start' },
 ]
 
-/** 先頭（実行端末 / アプリ・担当者・実行ユーザ・接続中・最終確認）と末尾（セッション履歴）の列数 */
-const leadColumns = 5
+/** 先頭（実行端末 / アプリ・担当者・実行ユーザ・接続中・最終確認・最終SQL）と末尾（セッション履歴）の列数 */
+const leadColumns = 6
 const columnCount = leadColumns + columns.length + 1
 
 const auditTitle = 'DBA_AUDIT_SESSION（監査証跡）のログオン件数'
@@ -216,6 +216,7 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
         </td>
         <td className={`num ${n.connected === 0 ? 'zero' : ''}`}>{n.connected}</td>
         <td className="nowrap">{fmtDateTime(n.lastSeenAt)}</td>
+        <LastSqlCell n={n} />
         {columns.map((c, i) => {
           const v = n[c.key]
           const audit = n.auditPeriods.includes(c.key)
@@ -346,6 +347,7 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
                 <th>実行ユーザ</th>
                 <th className="num">接続中</th>
                 <th>最終確認</th>
+                <th title="この行のセッションのうち、最後に確認したセッションが実行中／直前に実行した SQL（収集時に取得したもの）">最終SQL</th>
                 {columns.map((c) => (
                   <th key={c.key} className="num">
                     {c.label}
@@ -372,6 +374,7 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
                 <tr>
                   <td colSpan={3}>合計</td>
                   <td className="num">{nodes.reduce((a, n) => a + n.connected, 0).toLocaleString()}</td>
+                  <td />
                   <td />
                   {totals.map((t, i) => (
                     <td key={i} className={`num ${i >= 7 ? 'sep' : ''}`}>
@@ -468,6 +471,7 @@ function PathDialog({
                 <th>実行ユーザ</th>
                 <th className="num">接続中</th>
                 <th>最終確認</th>
+                <th title="この行のセッションのうち、最後に確認したセッションが実行中／直前に実行した SQL（収集時に取得したもの）">最終SQL</th>
                 {shown.map((c) => (
                   <th key={c.key} className="num">
                     {c.label}
@@ -517,6 +521,7 @@ function PathDialog({
                   </td>
                   <td className={`num ${p.connected === 0 ? 'zero' : ''}`}>{p.connected}</td>
                   <td className="nowrap">{fmtDateTime(p.lastSeenAt)}</td>
+                  <LastSqlCell n={p} />
                   {shown.map((c) => {
                     const v = p[c.key]
                     const heat = c.key === 'today' && v > 0 ? 0.08 + (v / max) * 0.5 : 0
@@ -645,5 +650,15 @@ function NodeNoteEditor({ node, onClose, onSaved }: { node: ConnectionCountNode;
         </div>
       </form>
     </div>
+  )
+}
+
+/** 最終SQL の列（1 行に省略し、全文と確認時刻はツールチップ） */
+function LastSqlCell({ n }: { n: ConnectionCountNode }) {
+  if (!n.lastSql) return <td className="muted">-</td>
+  return (
+    <td className="last-sql" title={`${fmtDateTime(n.lastSqlAt)} に確認\n${n.lastSql}`}>
+      <div className="last-sql-text mono">{n.lastSql.replace(/\s+/g, ' ').trim()}</div>
+    </td>
   )
 }

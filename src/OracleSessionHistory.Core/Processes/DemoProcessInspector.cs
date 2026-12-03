@@ -39,6 +39,15 @@ public sealed class DemoProcessInspector : IProcessInspector
         if (h == "BATCHSV")
             return new(pid, "JP1Batch.exe", @"D:\Batch\Nightly\JP1Batch.exe", @"D:\Batch\Nightly\JP1Batch.exe /job:集計",
                 @"CORP\jp1admin", started, "jp1ajs2.exe", null, null);
+        // Access：共有フォルダの .accdb をダブルクリックで開いた／Access を起動してから「開く」で開いた（ファイル不明）
+        if (h == "PC-SOUMU01")
+            return new(pid, "MSACCESS.EXE", @"C:\Program Files\Microsoft Office\root\Office16\MSACCESS.EXE",
+                @"""C:\Program Files\Microsoft Office\root\Office16\MSACCESS.EXE"" ""\\FS01\総務\社員台帳.accdb""",
+                @"CORP\kato", started, "explorer.exe", null, null);
+        if (h == "PC-SOUMU02")
+            return new(pid, "MSACCESS.EXE", @"C:\Program Files\Microsoft Office\root\Office16\MSACCESS.EXE",
+                @"""C:\Program Files\Microsoft Office\root\Office16\MSACCESS.EXE""",
+                @"CORP\ito", started, "explorer.exe", null, null);
         if (h == "DEV-PC08")
             return new(pid, "java.exe", @"C:\sqldeveloper\jdk\bin\java.exe", @"java.exe -Xmx1g -jar ""C:\sqldeveloper\sqldeveloper.jar""",
                 @"CORP\dev08", started, "sqldeveloper64W.exe", null, null);

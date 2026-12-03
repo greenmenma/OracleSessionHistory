@@ -30,12 +30,14 @@ public sealed record NameCount(string Name, int Count);
 /// <param name="NoteKey">メモ・対応担当者を保存するキー（端末別の経路。null はこの行では設定しない）</param>
 /// <param name="NameKey">日本語名を保存するキー（アプリの行はアプリ単位のキー、それ以外は <paramref name="NoteKey"/>。null はこの行では設定しない）</param>
 /// <param name="PathAssignees">アプリ別の行の担当者（経路とその上の段に設定した人。端末別は null）</param>
+/// <param name="LastSql">最後に実行された SQL（この行のセッションのうち、最後に確認したセッションが実行中／直前に実行した SQL。収集時に取得したもの）</param>
+/// <param name="LastSqlAt">その SQL を確認した時刻（セッションを最後に確認した時刻）</param>
 public sealed record ConnectionCountNode(
     string Kind, string Label, string? Detail, IReadOnlyList<string> Owners, int Connected, DateTime? LastSeenAt,
     int Today, int D1, int D2, int D3, int D4, int D5, int D6, int Month1, int Month2,
     IReadOnlyList<string> AuditPeriods, IReadOnlyDictionary<string, string>? Open, IReadOnlyList<ConnectionCountNode> Children,
     string Key = "", NodeNoteDto? Note = null, string? NoteKey = null, string? NameKey = null,
-    IReadOnlyList<AssigneeDto>? PathAssignees = null);
+    IReadOnlyList<AssigneeDto>? PathAssignees = null, string? LastSql = null, DateTime? LastSqlAt = null);
 
 /// <summary>監視対象ごとの監査証跡の取得状況（接続アプリ表の注記用）。From〜LastDay（両端を含む）の端末の件数は監査の件数</summary>
 public sealed record AuditCoverage(string TargetName, DateTime? From, DateTime? LastDay, DateTime? FetchedAt, string? Error);
@@ -161,7 +163,8 @@ public static class ReportEndpoints
     internal sealed record ConnectionCountRaw(
         string? Machine, string? Program, string AppName, string? LinkSource, string? OriginMachine, string? OriginApp,
         string? AppDetail, string? Owner, int Connected, DateTime LastSeenAt,
-        int Today, int D1, int D2, int D3, int D4, int D5, int D6, int Month1, int Month2)
+        int Today, int D1, int D2, int D3, int D4, int D5, int D6, int Month1, int Month2,
+        string? LastSql = null, DateTime? LastSqlAt = null)
     {
         public bool Linked => OriginApp is not null;
         public int[] Counts => [Today, D1, D2, D3, D4, D5, D6, Month1, Month2];
@@ -228,10 +231,11 @@ public static class ReportEndpoints
             var auditPeriods = b.Periods.Where(p => tids.Any(t => p.Start < coverage[t].To && coverage[t].From < p.End))
                 .Select(p => p.Key).ToList();
             var host = string.IsNullOrEmpty(machine) ? SessionEndpoints.UnknownMachine : machine;
+            var (lastSql, lastSqlAt) = LastSqlOf(rows);
             nodes.Add(new ConnectionCountNode(ConnectionCountKinds.Machine, machine ?? SessionEndpoints.UnknownMachine, null, OwnersOf(rows),
                 rows.Sum(r => r.Connected), rows.Count > 0 ? rows.Max(r => r.LastSeenAt) : null,
                 v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], auditPeriods,
-                new Dictionary<string, string> { ["host"] = host }, ExeNodes(rows, host)));
+                new Dictionary<string, string> { ["host"] = host }, ExeNodes(rows, host), LastSql: lastSql, LastSqlAt: lastSqlAt));
         }
 
         var audit = targets.Where(t => t.AuditFetchedAt != null)
@@ -428,9 +432,11 @@ public static class ReportEndpoints
         // 実行ユーザ：下の段の実行ユーザを、件数の多い行の順に重複を除いて並べる
         var owners = children.OrderByDescending(c => c.Month1 + c.Month2).SelectMany(c => c.Owners)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var last = children.Where(c => c.LastSql is not null).MaxBy(c => c.LastSqlAt);
         return new ConnectionCountNode(kind, label, null, owners, children.Sum(c => c.Connected), children.Max(c => c.LastSeenAt),
             v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], [], open, children,
-            key, nameKey is null ? null : NodeNoteDto.WithName(null, notes.GetValueOrDefault(nameKey)?.DisplayName), null, nameKey);
+            key, nameKey is null ? null : NodeNoteDto.WithName(null, notes.GetValueOrDefault(nameKey)?.DisplayName), null, nameKey,
+            LastSql: last?.LastSql, LastSqlAt: last?.LastSqlAt);
     }
 
     private static IReadOnlyDictionary<string, string> With(IReadOnlyDictionary<string, string> open, params (string Key, string Value)[] extra) =>
@@ -465,9 +471,14 @@ public static class ReportEndpoints
             var c = r.Counts;
             for (var i = 0; i < v.Length; i++) v[i] += c[i];
         }
+        var (lastSql, lastSqlAt) = LastSqlOf(rows);
         return new ConnectionCountNode(kind, label, detail, OwnersOf(rows), rows.Sum(r => r.Connected), rows.Max(r => r.LastSeenAt),
-            v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], [], open, children);
+            v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], [], open, children, LastSql: lastSql, LastSqlAt: lastSqlAt);
     }
+
+    /// <summary>行のセッションのうち、最後に確認したセッションの SQL（SQL を取得していないセッションは除く）</summary>
+    private static (string? Sql, DateTime? At) LastSqlOf(IEnumerable<ConnectionCountRaw> rows) =>
+        rows.Where(r => r.LastSql is not null).MaxBy(r => r.LastSqlAt) is { } r ? (r.LastSql, r.LastSqlAt) : (null, null);
 
     private static IReadOnlyDictionary<string, string> Open(params (string Key, string Value)[] items) =>
         items.ToDictionary(i => i.Key, i => i.Value);
@@ -524,7 +535,11 @@ public static class ReportEndpoints
                 gr.Sum(s => s.LogonTime >= b.D5 && s.LogonTime < b.D4 ? 1 : 0),
                 gr.Sum(s => s.LogonTime >= b.D6 && s.LogonTime < b.D5 ? 1 : 0),
                 gr.Sum(s => s.LogonTime >= b.Month1Start ? 1 : 0),
-                gr.Sum(s => s.LogonTime >= b.Month2Start && s.LogonTime < b.Month1Start ? 1 : 0)));
+                gr.Sum(s => s.LogonTime >= b.Month2Start && s.LogonTime < b.Month1Start ? 1 : 0),
+                // 最後に実行された SQL：グループ内で最後に確認したセッション（SQL を取得したもの）の SQL
+                gr.Where(s => s.LastSqlText != null).OrderByDescending(s => s.LastSeenAt).ThenByDescending(s => s.Id)
+                    .Select(s => s.LastSqlText).FirstOrDefault(),
+                gr.Where(s => s.LastSqlText != null).Max(s => (DateTime?)s.LastSeenAt)));
     }
 
     /// <summary>端末の行の件数（監視対象 × 端末 × 日。DB Link 経由も DB サーバーの端末として数える）</summary>

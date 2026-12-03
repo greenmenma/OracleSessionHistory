@@ -169,6 +169,9 @@ table.hover tbody tr:hover, tr.selected { background: var(--surface-2); }
 td.empty { text-align: center; color: var(--muted); padding: 24px; }
 .nowrap { white-space: nowrap; }
 .ellipsis { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 接続アプリ表の最終SQL（表が横に詰まっても読める幅を確保し、超える分は省略してツールチップに全文） */
+table.counts td.last-sql { font-weight: 400 !important; }
+.last-sql-text { width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .error-text { color: var(--danger); font-size: 12px; }
 .th-sub { font-weight: 400; color: var(--muted); font-size: 11px; }
 table.counts td.zero { color: var(--muted); opacity: .5; }

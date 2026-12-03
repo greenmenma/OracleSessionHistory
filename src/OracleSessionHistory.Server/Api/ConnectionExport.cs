@@ -23,7 +23,7 @@ public static class ConnectionExport
         var apps = t.AppView.Select(a => (IReadOnlyList<object?>)
         [
             a.Label, a.Note?.DisplayName, a.Detail, a.Children.Count, People(a.PathAssignees ?? []), Users(a.Owners),
-            a.Connected, a.LastSeenAt, .. Counts(a),
+            a.Connected, a.LastSeenAt, a.LastSql, .. Counts(a),
         ]).ToList();
 
         // アプリ別の経路：アプリごとの経路（端末別の最下段の行）
@@ -31,7 +31,7 @@ public static class ConnectionExport
         [
             a.Label, a.Note?.DisplayName, p.Label, p.Note?.DisplayName, p.Note?.Memo,
             p.Note?.MainAssignee is { } m ? People([m]) : null, People(p.Note?.SubAssignees ?? []), Users(p.Owners),
-            p.Connected, p.LastSeenAt, .. Counts(p),
+            p.Connected, p.LastSeenAt, p.LastSql, .. Counts(p),
         ])).ToList();
 
         // 端末別：木を上から順に 1 行ずつ（名前は段に合わせて字下げ）
@@ -45,7 +45,7 @@ public static class ConnectionExport
                 [
                     depth + 1, new XlsxIndented(n.Label, depth), KindNames.GetValueOrDefault(n.Kind, n.Kind), n.Note?.DisplayName, n.Detail, n.Note?.Memo,
                     n.Note?.MainAssignee is { } m ? People([m]) : null, People(n.Note?.SubAssignees ?? []), Users(n.Owners),
-                    n.Connected, n.LastSeenAt, .. Counts(n), ReportEndpoints.PathLabel(n.Key), periods,
+                    n.Connected, n.LastSeenAt, n.LastSql, .. Counts(n), ReportEndpoints.PathLabel(n.Key), periods,
                 ]);
                 Walk(n.Children, depth + 1);
             }
@@ -54,12 +54,12 @@ public static class ConnectionExport
 
         return XlsxWriter.Write(
         [
-            new("アプリ別", ["アプリ", "日本語名", "種類", "経路数", "担当者（経路）", "実行ユーザ", "接続中", "最終確認", .. counts], apps,
-                [32, 24, 22, 8, 24, 32, 8, 20, .. counts.Select(_ => 11.0)]),
-            new("アプリ別の経路", ["アプリ", "アプリの日本語名", "経路", "経路の日本語名", "メモ", "担当者（メイン）", "担当者（サブ）", "実行ユーザ", "接続中", "最終確認", .. counts], paths,
-                [28, 20, 60, 20, 30, 22, 30, 32, 8, 20, .. counts.Select(_ => 11.0)]),
-            new("端末別", ["段", "端末 / アプリ", "種類", "日本語名", "補足", "メモ", "担当者（メイン）", "担当者（サブ）", "実行ユーザ", "接続中", "最終確認", .. counts, "経路", "端末の件数"], machines,
-                [5, 40, 12, 20, 30, 30, 22, 30, 32, 8, 20, .. counts.Select(_ => 11.0), 60, 40]),
+            new("アプリ別", ["アプリ", "日本語名", "種類", "経路数", "担当者（経路）", "実行ユーザ", "接続中", "最終確認", "最終SQL", .. counts], apps,
+                [32, 24, 22, 8, 24, 32, 8, 20, 60, .. counts.Select(_ => 11.0)]),
+            new("アプリ別の経路", ["アプリ", "アプリの日本語名", "経路", "経路の日本語名", "メモ", "担当者（メイン）", "担当者（サブ）", "実行ユーザ", "接続中", "最終確認", "最終SQL", .. counts], paths,
+                [28, 20, 60, 20, 30, 22, 30, 32, 8, 20, 60, .. counts.Select(_ => 11.0)]),
+            new("端末別", ["段", "端末 / アプリ", "種類", "日本語名", "補足", "メモ", "担当者（メイン）", "担当者（サブ）", "実行ユーザ", "接続中", "最終確認", "最終SQL", .. counts, "経路", "端末の件数"], machines,
+                [5, 40, 12, 20, 30, 30, 22, 30, 32, 8, 20, 60, .. counts.Select(_ => 11.0), 60, 40]),
         ]);
     }
 

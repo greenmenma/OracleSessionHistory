@@ -25,6 +25,9 @@ public sealed class DemoWorld
         new("BATCHSV02", "sqlplus.exe", "BATCH", "jp1admin", "SQL*Plus", "client", 2, "SQL*PLUS"),
         new("OPE-PC01", "sqlplus.exe", "OPE", "ope01", "SQL*Plus", "client", 1, "SQL*PLUS"),
         new("DEV-PC07", "sqlplus.exe", "SYSTEM", "dev07", "SQL*Plus", "client", 1, "SQL*PLUS"),
+        // Access（コマンドラインで開いたファイルでアプリを区別する。PC-SOUMU02 は起動後に「開く」で開いたためファイル不明）
+        new("PC-SOUMU01", "MSACCESS.EXE", "SOUMU", "kato", "MSACCESS.EXE", "client", 2, "ODBC"),
+        new("PC-SOUMU02", "MSACCESS.EXE", "SOUMU", "ito", "MSACCESS.EXE", "client", 1, "ODBC"),
         new("DEV-PC08", "SQL Developer", "SALES", "dev08", "SQL Developer", "client", 1, "jdbcthin"),
         // このシステム自身の接続（既定で一覧に出ないことを確認する）
         new("OSH-SV01", "OracleSessionHistory.Batch.exe", "MONITOR", "svc_osh", "OracleSessionHistory", "client", 1),
@@ -130,7 +133,14 @@ public sealed class DemoWorld
             {
                 "dblink" => "SELECT \"A1\".\"ITEM_CD\" FROM \"ITEM_MASTER\" \"A1\" WHERE \"A1\".\"ITEM_CD\"=:1",
                 "job" => "BEGIN PKG_AGGREGATE.RUN_NIGHTLY; END;",
-                _ => "SELECT * FROM ORDERS WHERE ORDER_DATE >= :1",
+                _ => p.Program switch
+                {
+                    "w3wp.exe" => "SELECT O.ORDER_NO, O.STATUS FROM ORDERS O WHERE O.CUSTOMER_CD = :1 ORDER BY O.ORDER_DATE DESC",
+                    "sqlplus.exe" => "INSERT INTO MONTHLY_SUMMARY SELECT TRUNC(ORDER_DATE, 'MM'), SUM(AMOUNT) FROM ORDERS GROUP BY TRUNC(ORDER_DATE, 'MM')",
+                    "MSACCESS.EXE" => "SELECT \"EMP_CD\" ,\"EMP_NAME\" ,\"DEPT_CD\"  FROM \"SOUMU\".\"EMPLOYEE\" ",
+                    "会計システム.exe" => "UPDATE JOURNAL SET POSTED = 1 WHERE JOURNAL_NO = :1",
+                    _ => "SELECT * FROM ORDERS WHERE ORDER_DATE >= :1",
+                },
             },
             JobType = p.Kind == "job" ? "SCHEDULER/STORED_PROCEDURE" : null,
             JobOwner = p.Kind == "job" ? "BATCH" : null,
@@ -262,7 +272,7 @@ public static class DemoHistory
                     var end = logon.AddMinutes(rand.Next(1, 240));
                     if (end >= now.AddMinutes(-10)) continue; // 現在接続中のものは収集に任せる
                     var kind = Tracking.ProgramClassifier.Classify(p.Program, "USER", p.Module);
-                    // 接続アプリの表示を確認できるよう、クライアント（w3wp.exe・sqlplus.exe のみ）は疑似プロセス情報で取得済みにしておく
+                    // 接続アプリの表示を確認できるよう、クライアント（プロセス情報の取得対象のプログラムのみ）は疑似プロセス情報で取得済みにしておく
                     var pid = rand.Next(1000, 9999);
                     var proc = kind == ProcessKinds.Client && Processes.ClientProcessRules.IsInspectedProgram(p.Program) ? Processes.DemoProcessInspector.Profile(p.Machine, pid, logon.AddHours(-1)) : null;
                     var (appName, appDetail) = Processes.AppIdentifier.Identify(proc, p.Program, p.Module ?? p.Program, p.OsUser);

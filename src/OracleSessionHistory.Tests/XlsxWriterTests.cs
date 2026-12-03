@@ -101,7 +101,8 @@ public class XlsxWriterTests
         var bytes = ConnectionExport.Create(tables, new Dictionary<string, string> { ["CORP\\YAMADA"] = "山田 太郎" });
 
         var apps = ReadSheet(bytes, 1);
-        Assert.Equal("本日 11/16", apps[0][8]);
+        Assert.Equal("最終SQL", apps[0][8]);
+        Assert.Equal("本日 11/16", apps[0][9]);
         Assert.Equal(["販売.exe", "販売管理", "", "1", "山田 太郎（yamada@corp.local）", "山田 太郎（CORP\\yamada）"], apps[1].Take(6));
         var paths = ReadSheet(bytes, 2);
         Assert.Equal(["販売.exe", "販売管理", "WEB01 → 販売.exe", "", "メモ"], paths[1].Take(5));
