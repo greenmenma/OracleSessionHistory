@@ -125,24 +125,23 @@ public sealed class CollectionService(
         var linkSources = await db.LinkSources.Where(l => l.TargetId == targetId && l.Enabled).ToListAsync(ct);
         if (linkSources.Count == 0) return;
 
-        // 監視対象側の DB Link 疑いセッション：process（接続元の spid）→ セッション ID
+        // 監視対象側の DB Link 疑いセッション（process は接続元の spid、MACHINE は接続元 DB サーバー）
         var suspects = await db.Sessions
             .Where(s => s.TargetId == targetId && s.IsConnected && s.ProcessKind == ProcessKinds.DbLinkSuspect)
-            .Select(s => new { s.Id, s.ClientProcess })
+            .Select(s => new DbLinkSuspect(s.Id, s.ClientProcess, s.Machine))
             .ToListAsync(ct);
-        var pidMap = new Dictionary<string, long>();
-        foreach (var s in suspects)
-            foreach (var pid in ProgramClassifier.ProcessIdCandidates(s.ClientProcess))
-                pidMap.TryAdd(pid, s.Id);
+        var processIds = suspects.SelectMany(s => ProgramClassifier.ProcessIdCandidates(s.ClientProcess)).Distinct().ToList();
 
         foreach (var source in linkSources)
         {
             var now = DateTime.Now;
             IReadOnlyCollection<long> reassigned = [];
+            IReadOnlyList<string>? hosts = null;
             try
             {
-                var found = await inspectors.Get(source.Provider).FindUsagesAsync(source, pidMap.Keys, ct);
-                reassigned = await UpsertUsagesAsync(db, source, found.Usages, pidMap, now, ct);
+                var found = await inspectors.Get(source.Provider).FindUsagesAsync(source, processIds, ct);
+                reassigned = await UpsertUsagesAsync(db, source, found, suspects, now, ct);
+                hosts = found.Hosts;
                 source.LastSuccessAt = now;
                 source.LastError = found.Warnings.Count > 0 ? "（警告）" + string.Join(" / ", found.Warnings) : null;
                 if (found.Warnings.Count > 0)
@@ -156,6 +155,7 @@ public sealed class CollectionService(
             source.LastPollAt = now;
             await db.SaveChangesAsync(ct);
             await RefreshLinkOriginsAsync(db, source, reassigned, ct);
+            if (hosts is not null) await DropForeignHostMatchesAsync(db, source, hosts, ct);
         }
     }
 
@@ -179,18 +179,42 @@ public sealed class CollectionService(
         }
     }
 
+    /// <summary>
+    /// 過去に別のサーバーからの同じ SPID に誤って紐付けた利用元を整理する（<see cref="LinkOriginSync.DropForeignHostMatchesAsync"/>）。
+    /// 失敗してもセッション収集・利用元の記録には影響させない。
+    /// </summary>
+    private async Task DropForeignHostMatchesAsync(AppDbContext db, LinkSource source, IReadOnlyList<string> hosts, CancellationToken ct)
+    {
+        try
+        {
+            var ids = await LinkOriginSync.DropForeignHostMatchesAsync(db, source.Id, hosts, ct);
+            if (ids.Count > 0)
+                logger.LogWarning("[{Source}] 接続元 DB のサーバー（{Hosts}）以外からの DB Link セッション {Count} 件の紐付けを外しました（SPID の偶然の一致）",
+                    source.Name, string.Join(", ", hosts), ids.Count);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "[{Source}] DB Link 利用元の紐付けの整理に失敗しました（次回の取得で再度行います）", source.Name);
+        }
+    }
+
     /// <returns>付け替えで紐付けが外れた前のセッション</returns>
-    private static async Task<IReadOnlyCollection<long>> UpsertUsagesAsync(AppDbContext db, LinkSource source, IReadOnlyList<ObservedLinkUsage> usages,
-        Dictionary<string, long> pidMap, DateTime now, CancellationToken ct)
+    private static async Task<IReadOnlyCollection<long>> UpsertUsagesAsync(AppDbContext db, LinkSource source, DbLinkUsageResult found,
+        IReadOnlyList<DbLinkSuspect> suspects, DateTime now, CancellationToken ct)
     {
         var reassigned = new HashSet<long>();
+        // 同じ接続元セッションがプロセス一致していれば、SQL 一致の行にも対応セッションを設定する。
+        // SPID は別のサーバーでも同じ値がありうるため、接続元 DB のサーバーからのセッションに限る（DbLinkProcessMatcher）
+        var matchedBySession = found.Usages
+            .Select(u => (Key: (u.InstId, u.Sid, u.Serial, u.LogonTime), Id: DbLinkProcessMatcher.Match(u.ServerProcess, suspects, found.Hosts)))
+            .Where(x => x.Id is not null)
+            .GroupBy(x => x.Key)
+            .ToDictionary(g => g.Key, g => g.First().Id!.Value);
+        // プロセス一致の検索で見つかったが、監視対象側のセッションと照合できなかったもの（別のサーバーの同じ SPID 等）は利用元ではない
+        var usages = found.Usages
+            .Where(u => u.MatchType != DbLinkMatchTypes.Process || matchedBySession.ContainsKey((u.InstId, u.Sid, u.Serial, u.LogonTime)))
+            .ToList();
         if (usages.Count == 0) return reassigned;
-
-        // 同じ接続元セッションがプロセス一致していれば、SQL 一致の行にも対応セッションを設定する
-        var matchedBySession = usages
-            .Where(u => u.ServerProcess is not null && pidMap.ContainsKey(u.ServerProcess))
-            .GroupBy(u => (u.InstId, u.Sid, u.Serial, u.LogonTime))
-            .ToDictionary(g => g.Key, g => pidMap[g.First().ServerProcess!]);
 
         var since = now.AddDays(-1);
         var existing = await db.DbLinkUsages

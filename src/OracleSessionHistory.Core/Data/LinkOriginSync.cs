@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using OracleSessionHistory.Core.DbLinks;
+using OracleSessionHistory.Core.Entities;
 
 namespace OracleSessionHistory.Core.Data;
 
@@ -44,4 +46,29 @@ public static class LinkOriginSync
                 .SetProperty(s => s.LinkOriginApp, (string?)null)
                 .SetProperty(s => s.LinkOriginSource, (string?)null)
                 .SetProperty(s => s.LinkOriginUser, (string?)null), ct);
+
+    /// <summary>
+    /// この接続元 DB の利用元のうち、紐付けた監視対象側のセッションの端末（MACHINE）が接続元 DB のサーバーでないものを整理する
+    /// （サーバー名の照合を入れる前に、別のサーバーからの同じ SPID に誤って紐付けたもの）。
+    /// プロセス一致だけで見つけた利用元は利用元ではないため消し、SQL 一致等の利用元は紐付けだけを外す。
+    /// </summary>
+    /// <param name="hosts">接続元 DB のサーバー名（gv$instance.host_name）</param>
+    /// <returns>紐付けを外したセッション（接続元の端末・アプリを付け直す）</returns>
+    public static async Task<IReadOnlyCollection<long>> DropForeignHostMatchesAsync(AppDbContext db, int linkSourceId,
+        IReadOnlyCollection<string> hosts, CancellationToken ct)
+    {
+        if (hosts.Count == 0) return [];
+        var linked = db.DbLinkUsages.Where(u => u.LinkSourceId == linkSourceId && u.MatchedSessionId != null);
+        // 端末の種類は少ないため、端末ごとに照合する（照合はドメイン・大文字小文字を無視するので C# 側で行う）
+        var machines = await linked.Select(u => u.MatchedSession!.Machine).Distinct().ToListAsync(ct);
+        var foreign = machines.Where(m => !hosts.Any(h => DbLinkProcessMatcher.SameHost(m, h))).ToList();
+        if (foreign.Count == 0) return [];
+
+        var wrong = linked.Where(u => foreign.Contains(u.MatchedSession!.Machine));
+        var sessionIds = await wrong.Select(u => u.MatchedSessionId!.Value).Distinct().ToListAsync(ct);
+        await wrong.Where(u => u.MatchType == DbLinkMatchTypes.Process).ExecuteDeleteAsync(ct);
+        await wrong.ExecuteUpdateAsync(x => x.SetProperty(u => u.MatchedSessionId, (long?)null), ct);
+        await RefreshAsync(db, sessionIds, ct);
+        return sessionIds;
+    }
 }

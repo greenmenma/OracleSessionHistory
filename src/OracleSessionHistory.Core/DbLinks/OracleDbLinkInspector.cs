@@ -53,6 +53,11 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
                 $"接続元 DB で {string.Join(", ", missing)} を参照できません（ORA-00942: 表またはビューが存在しません）。" +
                 $"接続ユーザーに権限を付与してください: {GrantHint(missing, conn)}");
 
+        // 接続元 DB のサーバー名（プロセス一致で、別のサーバーからの同じ SPID に紐付けないよう MACHINE と照合する）
+        var hostRows = await OracleDb.TryQueryAsync(conn, "select distinct host_name from gv$instance",
+            r => r.Str("host_name"), warnings, "接続元 DB のサーバー名", ct);
+        IReadOnlyList<string>? hosts = hostRows.OfType<string>().ToList() is { Count: > 0 } h ? h : null;
+
         // ---- 1. プロセス ID 一致（監視対象側 gv$session.process = 接続元 gv$process.spid） ----
         if (processIds.Count > 0)
         {
@@ -68,12 +73,12 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             result.AddRange(await OracleDb.QueryAsync(conn, sql, r => Map(r, DbLinkMatchTypes.ProcessOnlyLinkName, DbLinkMatchTypes.Process), ct, 30, prms));
         }
 
-        if (source.SelectedLinks.Count == 0) return new DbLinkUsageResult(result, warnings);
+        if (source.SelectedLinks.Count == 0) return new DbLinkUsageResult(result, warnings, hosts);
 
         if ((await MissingViewsAsync(conn, [SqlAreaView], ct)).Count > 0)
         {
             warnings.Add($"SQL 一致: {SqlAreaView} を参照できないため、SQL テキストでの検索を行いません（ORA-00942）。{GrantHint([SqlAreaView], conn)}");
-            return new DbLinkUsageResult(result, warnings);
+            return new DbLinkUsageResult(result, warnings, hosts);
         }
 
         // ---- 2. SQL テキスト一致（@DBLINK またはそれを参照するシノニム） ----
@@ -114,7 +119,7 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             result.AddRange(rows.OfType<ObservedLinkUsage>());
         }
 
-        return new DbLinkUsageResult(result, warnings);
+        return new DbLinkUsageResult(result, warnings, hosts);
     }
 
     /// <summary>参照できない（ORA-00942）ビューを返す。行は読まないため負荷は無い</summary>

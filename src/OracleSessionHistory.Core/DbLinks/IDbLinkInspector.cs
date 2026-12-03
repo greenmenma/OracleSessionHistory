@@ -35,7 +35,9 @@ public sealed record ObservedLinkUsage
 
 /// <summary>DB Link 利用元の検索結果</summary>
 /// <param name="Warnings">一部の検索ができなかった場合の警告（権限不足等）。検索結果は返す</param>
-public sealed record DbLinkUsageResult(IReadOnlyList<ObservedLinkUsage> Usages, IReadOnlyList<string> Warnings);
+/// <param name="Hosts">接続元 DB のサーバー名（gv$instance.host_name）。プロセス一致で監視対象側のセッションの MACHINE と照合する。
+/// null は取得できなかった（端末で絞らず、SPID が一意な場合だけ紐付ける）</param>
+public sealed record DbLinkUsageResult(IReadOnlyList<ObservedLinkUsage> Usages, IReadOnlyList<string> Warnings, IReadOnlyList<string>? Hosts = null);
 
 /// <summary>
 /// DB Link の接続元 DB を調べる。
