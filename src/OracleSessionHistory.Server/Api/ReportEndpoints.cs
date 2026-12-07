@@ -41,7 +41,7 @@ public sealed record ConnectionCountNode(
     IReadOnlyList<string> AuditPeriods, IReadOnlyDictionary<string, string>? Open, IReadOnlyList<ConnectionCountNode> Children,
     string Key = "", NodeNoteDto? Note = null, string? NoteKey = null, string? NameKey = null,
     IReadOnlyList<AssigneeDto>? PathAssignees = null, string? LastSql = null, DateTime? LastSqlAt = null,
-    IReadOnlyList<RouteDto>? Routes = null);
+    IReadOnlyList<RouteDto>? Routes = null, IReadOnlyList<string>? NotifyRecipients = null);
 
 /// <summary>アプリからの経路（同じ経路のセッションをまとめたもの）</summary>
 /// <param name="Hops">段（<see cref="RouteHopKinds"/>）。SQL の段の補足は最後に確認した SQL</param>
@@ -127,6 +127,8 @@ public static class ReportEndpoints
         {
             var t = await BuildConnectionTablesAsync(db, targetId, q, assignee, DateTime.Today, ct);
             var b = t.Buckets;
+            // 通知先に紐付けた行（🔔 表示用）
+            var notify = await NotificationEndpoints.RecipientNamesByKeyAsync(db, ct);
             return new
             {
                 periods = new
@@ -134,7 +136,7 @@ public static class ReportEndpoints
                     today = b.Today, d1 = b.D1, d2 = b.D2, d3 = b.D3, d4 = b.D4, d5 = b.D5, d6 = b.D6,
                     month1Start = b.Month1Start, month2Start = b.Month2Start,
                 },
-                nodes = view == AppView ? t.AppView : t.MachineView,
+                nodes = NotificationEndpoints.ApplyNotify(view == AppView ? t.AppView : t.MachineView, notify),
                 audit = t.Audit,
             };
         });
