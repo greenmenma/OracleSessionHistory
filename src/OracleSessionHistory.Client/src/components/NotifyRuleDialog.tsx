@@ -70,7 +70,7 @@ export default function NotifyRuleDialog({
         {recipients === undefined && !error && <div className="muted">読み込み中…</div>}
         {recipients?.length === 0 && (
           <div className="alert info">
-            通知先がまだありません。<a href="#/settings">設定 → 通知</a> で通知先を登録してください。
+            通知先がまだありません。<a href="#/settings?tab=notify">設定 → 接続の通知</a> で通知先を登録してください。
           </div>
         )}
         {recipients && recipients.length > 0 && (

@@ -21,6 +21,15 @@ export function fmtDateTime(v: string | null | undefined): string {
   return `${dayLabel(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
+/** 一覧用の短い日時（今年は年を省く。例：11/09(月) 12:34:56）。年付きの日時は title に出す */
+export function fmtDateTimeShort(v: string | null | undefined, now: Date = new Date()): string {
+  if (!v) return ''
+  const d = parseDate(v)
+  if (Number.isNaN(d.getTime())) return v
+  const full = fmtDateTime(v)
+  return d.getFullYear() === now.getFullYear() ? full.slice(5) : full
+}
+
 /** 日付（例：2026/11/09(月)） */
 export function fmtDate(v: string | null | undefined): string {
   if (!v) return ''

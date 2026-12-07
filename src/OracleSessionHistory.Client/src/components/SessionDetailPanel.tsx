@@ -74,8 +74,8 @@ export default function SessionDetailPanel({ id, onClose }: { id: number; onClos
             </dl>
             {s.procInfoState === 'Failed' && (
               <p className="muted">
-                接続元サーバーに WMI（DCOM）で接続できませんでした。<a href="#/settings">設定</a>
-                の「プロセス情報の取得」でアカウントと接続テストを確認してください。時間をおいて自動で再試行します。
+                接続元サーバーに WMI（DCOM）で接続できませんでした。<a href="#/settings?tab=process">設定</a>
+                の「接続アプリの特定」でアカウントと接続テストを確認してください。時間をおいて自動で再試行します。
               </p>
             )}
 

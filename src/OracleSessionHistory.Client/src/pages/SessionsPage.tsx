@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type DbLinkUsage, type SessionListItem } from '../api'
 import { useAsync } from '../hooks'
-import { fmtDateTime, fmtDuration, internalKinds, kindLabels, matchTypeLabels } from '../format'
+import { fmtDateTime, fmtDateTimeShort, fmtDuration, internalKinds, kindLabels, matchTypeLabels } from '../format'
 import SessionDetailPanel from '../components/SessionDetailPanel'
 import KindBadge from '../components/KindBadge'
 import Pager from '../components/Pager'
@@ -193,92 +193,127 @@ export default function SessionsPage({ targetId, query }: { targetId?: number; q
       </div>
 
       <form className="card filters" onSubmit={search}>
-        <select
-          value={form.source}
-          onChange={(e) => {
-            // 表示するものはすぐに反映する
-            setForm({ ...form, source: e.target.value })
-            apply({ ...filters, source: e.target.value })
-          }}
-          title="DB Link 利用元：DB Link 接続元 DB 上で DB Link を使っていたセッション（設定 → DB Link 接続元 で登録）"
-        >
-          <option value="">対象：セッション</option>
-          <option value="dblink">対象：DB Link利用元</option>
-          <option value="all">対象：すべて</option>
-        </select>
-        <input
-          className="wide"
-          placeholder="キーワード（端末・アプリ・プール名・実行ファイル・ユーザ・モジュール・SQL など）"
-          value={form.q}
-          onChange={set('q')}
-        />
-        <select value={form.state} onChange={set('state')} disabled={dbLinkOnly}>
-          <option value="">状態：すべて</option>
-          <option value="connected">接続中</option>
-          <option value="disconnected">切断済み</option>
-        </select>
-        <select value={form.kind} onChange={set('kind')} disabled={dbLinkOnly}>
-          <option value="">種別：すべて</option>
-          {Object.entries(kindLabels)
-            .filter(([k]) => !internalKinds.includes(k))
-            .map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          <optgroup label="Oracle 内部プロセス・このシステム">
-            {internalKinds.map((k) => (
-              <option key={k} value={k}>
-                {kindLabels[k] ?? k}
-              </option>
-            ))}
-          </optgroup>
-        </select>
-        <input placeholder="実行端末" value={form.machine} onChange={set('machine')} />
-        <input placeholder="アプリ" value={form.app} onChange={set('app')} />
-        <input placeholder="接続ユーザ" value={form.username} onChange={set('username')} />
-        <input placeholder="実行ユーザ（アカウント・表示名）" value={form.osUser} onChange={set('osUser')} />
-        <label className="inline">
-          期間
-          <input type="datetime-local" value={form.from} onChange={set('from')} />〜
-          <input type="datetime-local" value={form.to} onChange={set('to')} />
-        </label>
-        <label className="check" title="ORACLE.EXE (J000) などのジョブ・パラレル実行・バックグラウンドプロセス。DB Link の可能性があるものは常に表示します">
-          {/* チェックの切り替えはすぐに反映する */}
-          <input type="checkbox" checked={form.includeInternal} onChange={setBool('includeInternal', true)} disabled={dbLinkOnly} />
-          Oracle 内部プロセス・このシステムの接続も表示
-        </label>
-        <label className="check" title="実行端末・アプリを部分一致ではなく完全一致で検索します（接続アプリから開いた場合）">
-          <input type="checkbox" checked={form.exact} onChange={setBool('exact', false)} />
-          端末・アプリを完全一致
-        </label>
-        {treeLabels(form).length > 0 && (
-          <span className="inline" title="接続アプリの行から開いた条件">
-            {treeLabels(form).map((l) => (
-              <span key={l} className="badge gray">
-                {l}
-              </span>
-            ))}
-            <button
-              type="button"
-              onClick={() => {
-                const cleared = Object.fromEntries(treeKeys.map((k) => [k, ''])) as Pick<Filters, (typeof treeKeys)[number]>
-                setForm({ ...form, ...cleared })
-                apply({ ...filters, ...cleared })
-              }}
-              title="接続アプリから開いた条件を外す"
-            >
-              ✕
-            </button>
-          </span>
-        )}
-        <div className="actions">
+        {/* 1 段目：対象とキーワード（よく使う）と検索ボタン */}
+        <div className="filter-main">
+          <select
+            value={form.source}
+            onChange={(e) => {
+              // 表示するものはすぐに反映する
+              setForm({ ...form, source: e.target.value })
+              apply({ ...filters, source: e.target.value })
+            }}
+            aria-label="対象"
+            title="DB Link 利用元：DB Link 接続元 DB 上で DB Link を使っていたセッション（設定 → DB Link 接続元 で登録）"
+          >
+            <option value="">対象：セッション</option>
+            <option value="dblink">対象：DB Link利用元</option>
+            <option value="all">対象：すべて</option>
+          </select>
+          <input
+            type="search"
+            className="keyword"
+            aria-label="キーワード"
+            placeholder="キーワード（端末・アプリ・プール名・実行ファイル・ユーザ・モジュール・SQL など）"
+            value={form.q}
+            onChange={set('q')}
+          />
           <button type="submit" className="primary">
             検索
           </button>
           <button type="button" onClick={clear}>
             クリア
           </button>
+        </div>
+
+        {/* 2 段目：項目ごとの条件（見出し付き） */}
+        <div className="filter-grid">
+          <label className="field">
+            状態
+            <select value={form.state} onChange={set('state')} disabled={dbLinkOnly}>
+              <option value="">すべて</option>
+              <option value="connected">接続中</option>
+              <option value="disconnected">切断済み</option>
+            </select>
+          </label>
+          <label className="field">
+            種別
+            <select value={form.kind} onChange={set('kind')} disabled={dbLinkOnly}>
+              <option value="">すべて</option>
+              {Object.entries(kindLabels)
+                .filter(([k]) => !internalKinds.includes(k))
+                .map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              <optgroup label="Oracle 内部プロセス・このシステム">
+                {internalKinds.map((k) => (
+                  <option key={k} value={k}>
+                    {kindLabels[k] ?? k}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+          <label className="field">
+            実行端末
+            <input value={form.machine} onChange={set('machine')} />
+          </label>
+          <label className="field">
+            アプリ
+            <input value={form.app} onChange={set('app')} />
+          </label>
+          <label className="field">
+            接続ユーザ
+            <input value={form.username} onChange={set('username')} />
+          </label>
+          <label className="field" title="アカウントまたは表示名（AD）">
+            実行ユーザ
+            <input value={form.osUser} onChange={set('osUser')} placeholder="表示名でも可" />
+          </label>
+          <fieldset className="field period">
+            <legend>ログオンの期間</legend>
+            <span className="period-inputs">
+              <input type="datetime-local" aria-label="期間の開始" value={form.from} onChange={set('from')} />
+              <span aria-hidden>〜</span>
+              <input type="datetime-local" aria-label="期間の終了" value={form.to} onChange={set('to')} />
+            </span>
+          </fieldset>
+        </div>
+
+        {/* 3 段目：表示の切り替えと、接続アプリ表から開いた条件 */}
+        <div className="filter-options">
+          <label className="check" title="ORACLE.EXE (J000) などのジョブ・パラレル実行・バックグラウンドプロセス。DB Link の可能性があるものは常に表示します">
+            {/* チェックの切り替えはすぐに反映する */}
+            <input type="checkbox" checked={form.includeInternal} onChange={setBool('includeInternal', true)} disabled={dbLinkOnly} />
+            Oracle 内部プロセス・このシステムの接続も表示
+          </label>
+          <label className="check" title="実行端末・アプリを部分一致ではなく完全一致で検索します（接続アプリから開いた場合）">
+            <input type="checkbox" checked={form.exact} onChange={setBool('exact', false)} />
+            端末・アプリを完全一致
+          </label>
+          {treeLabels(form).length > 0 && (
+            <span className="tree-conditions" title="接続アプリの行から開いた条件">
+              <span className="muted">接続アプリの行：</span>
+              {treeLabels(form).map((l) => (
+                <span key={l} className="badge gray">
+                  {l}
+                </span>
+              ))}
+              <button
+                type="button"
+                className="small"
+                onClick={() => {
+                  const cleared = Object.fromEntries(treeKeys.map((k) => [k, ''])) as Pick<Filters, (typeof treeKeys)[number]>
+                  setForm({ ...form, ...cleared })
+                  apply({ ...filters, ...cleared })
+                }}
+                title="接続アプリから開いた条件を外す"
+              >
+                条件を外す
+              </button>
+            </span>
+          )}
         </div>
       </form>
 
@@ -310,8 +345,7 @@ export default function SessionsPage({ targetId, query }: { targetId?: number; q
                 <th>状態</th>
                 {targetId === undefined && <th>監視対象</th>}
                 <th>ログオン</th>
-                <th>切断</th>
-                <th>接続時間</th>
+                <th title="切断した時刻と接続していた時間（接続中は経過時間）">切断・接続時間</th>
                 <th>実行端末</th>
                 <th>アプリ</th>
                 <th>実行ユーザ</th>
@@ -343,7 +377,7 @@ export default function SessionsPage({ targetId, query }: { targetId?: number; q
               )}
               {data && data.items.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="empty">
+                  <td colSpan={10} className="empty">
                     該当するセッションはありません
                   </td>
                 </tr>
@@ -379,17 +413,20 @@ function SessionRowView({
         )}
       </td>
       {showTarget && <td>{s.targetName}</td>}
-      <td className="nowrap">{fmtDateTime(s.logonTime)}</td>
-      <td className="nowrap">
-        {fmtDateTime(s.disconnectedAt)}
+      <td className="nowrap" title={fmtDateTime(s.logonTime)}>{fmtDateTimeShort(s.logonTime)}</td>
+      <td className="nowrap" title={fmtDateTime(s.disconnectedAt)}>
+        {fmtDateTimeShort(s.disconnectedAt)}
         {s.disconnectUncertain && (
           <span className="badge amber" title="取得失敗や Batch 停止の後に検知したため、切断時刻は推定です">
             推定
           </span>
         )}
+        <div className="sub">
+          {s.isConnected ? '経過 ' : ''}
+          {fmtDuration(s.logonTime, s.isConnected ? null : s.disconnectedAt)}
+        </div>
       </td>
-      <td className="nowrap">{fmtDuration(s.logonTime, s.isConnected ? null : s.disconnectedAt)}</td>
-      <td>{s.machine}</td>
+      <td className="nowrap">{s.machine}</td>
       <td>
         <AppCell appName={s.appName} appDetail={s.appDetail} state={s.procInfoState} error={s.procInfoError} />
         {s.linkOriginApp && (
@@ -451,12 +488,12 @@ function UsageRowView({
         </span>
       </td>
       {showTarget && <td>{targetName}</td>}
-      <td className="nowrap">{fmtDateTime(u.logonTime)}</td>
+      <td className="nowrap" title={fmtDateTime(u.logonTime)}>{fmtDateTimeShort(u.logonTime)}</td>
       <td className="nowrap muted" title="接続元 DB 上で最後に DB Link の利用を確認した時刻">
-        最終確認 {fmtDateTime(u.lastSeenAt)}
+        最終確認 {fmtDateTimeShort(u.lastSeenAt)}
+        <div className="sub">{fmtDuration(u.logonTime, u.lastSeenAt)}</div>
       </td>
-      <td className="nowrap">{fmtDuration(u.logonTime, u.lastSeenAt)}</td>
-      <td>{u.machine}</td>
+      <td className="nowrap">{u.machine}</td>
       <td>
         <AppCell appName={u.appName} appDetail={u.appDetail} state={u.procInfoState} error={u.procInfoError} />
         {u.procCommandLine && (

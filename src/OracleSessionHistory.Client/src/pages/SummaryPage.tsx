@@ -14,45 +14,47 @@ export default function SummaryPage({ targetId }: { targetId?: number }) {
       <div className="page-head">
         <h1>サマリー</h1>
         <span className="muted">5秒ごとに自動更新</span>
+        {/* 監視対象の収集の状態（右寄せ） */}
+        <div className="target-states">
+          {data?.targets.map((t) => (
+            <span key={t.id} className="target-state" title={`最終取得成功 ${fmtDateTime(t.lastSuccessAt) || '–'}${t.lastError ? `\n${t.lastError}` : ''}`}>
+              {t.name}
+              <TargetStateBadge t={t} />
+            </span>
+          ))}
+          {data && data.targets.length === 0 && (
+            <span>
+              監視対象がありません。<a href="#/settings">設定</a>から追加してください。
+            </span>
+          )}
+        </div>
       </div>
       {error && <div className="alert error">{error}</div>}
+      {data?.targets
+        .filter((t) => t.enabled && t.lastError)
+        .map((t) => (
+          <div key={t.id} className="alert error ellipsis-line" title={t.lastError ?? ''}>
+            {t.name}：{t.lastError}
+          </div>
+        ))}
 
-      {/* サマリーは 1 行の数値と監視対象の状態にまとめ、内訳・ランキングは折りたたむ */}
-      <div className="tiles compact">
-        <Tile label="接続数" value={data?.connections} onClick={() => navigate('/sessions', { state: 'connected' })} />
-        <Tile label="アプリ数" value={data?.apps} note="接続中のアプリ（IIS プール・exe 等）" onClick={() => document.getElementById('connection-counts')?.scrollIntoView({ behavior: 'smooth' })} />
-        <Tile label="端末数" value={data?.terminals} note="接続中の実行端末" />
-        <Tile label="履歴数" value={data?.history} note="切断済みセッション" onClick={() => navigate('/sessions', { state: 'disconnected' })} />
-        <Tile label="本日のログオン" value={data?.todayLogons} />
-        <Tile
-          label="DB Linkの可能性"
+      {/* 数値は 1 本の帯にまとめる（押せるものはセッション履歴をその条件で開く） */}
+      <div className="stats">
+        <Stat label="接続数" value={data?.connections} onClick={() => navigate('/sessions', { state: 'connected' })} hint="接続中のセッションを表示" />
+        <Stat label="アプリ数" value={data?.apps} hint="接続中のアプリ（IIS プール・exe 等）" />
+        <Stat label="端末数" value={data?.terminals} hint="接続中の実行端末" />
+        <Stat label="履歴数" value={data?.history} onClick={() => navigate('/sessions', { state: 'disconnected' })} hint="切断済みのセッションを表示" />
+        <Stat label="本日のログオン" value={data?.todayLogons} />
+        <Stat
+          label="DB Link の可能性"
           value={data?.dbLinkSuspects}
           onClick={() => navigate('/sessions', { state: 'connected', kind: 'DbLinkSuspect' })}
+          hint="DB Link の可能性がある接続中のセッションを表示"
         />
       </div>
 
-      <div className="target-states">
-        <span className="muted">監視対象</span>
-        {data?.targets.map((t) => (
-          <span key={t.id} className="target-state" title={`最終取得成功 ${fmtDateTime(t.lastSuccessAt) || '–'}${t.lastError ? `\n${t.lastError}` : ''}`}>
-            {t.name}
-            <TargetStateBadge t={t} />
-          </span>
-        ))}
-        {data && data.targets.length === 0 && (
-          <span>
-            監視対象がありません。<a href="#/settings">設定</a>から追加してください。
-          </span>
-        )}
-        {data?.targets
-          .filter((t) => t.enabled && t.lastError)
-          .map((t) => (
-            <span key={t.id} className="error-text ellipsis" title={t.lastError ?? ''}>
-              {t.name}：{t.lastError}
-            </span>
-          ))}
-      </div>
-
+      {/* 内訳・ランキングは折りたたみを横に並べ、閉じているときは 1 行にする */}
+      <div className="folds">
       <Fold id="targets" title="監視対象ごとの内訳">
         <div className="table-wrap">
           <table>
@@ -101,18 +103,28 @@ export default function SummaryPage({ targetId }: { targetId?: number }) {
           <Ranking title="接続数の多い端末" items={data?.topMachines} param="machine" />
         </div>
       </Fold>
+      </div>
 
       <ConnectionCountsSection targetId={targetId} />
     </div>
   )
 }
 
-function Tile({ label, value, note, onClick }: { label: string; value?: number; note?: string; onClick?: () => void }) {
-  return (
-    <div className={`tile ${onClick ? 'clickable' : ''}`} onClick={onClick} title={note}>
-      <div className="tile-label">{label}</div>
-      <div className="tile-value">{value ?? '–'}</div>
-      {note && <div className="tile-note">{note}</div>}
+/** 数値の帯の 1 項目。押せるものはボタンにする */
+function Stat({ label, value, hint, onClick }: { label: string; value?: number; hint?: string; onClick?: () => void }) {
+  const body = (
+    <>
+      <span className="stat-label">{label}</span>
+      <span className="stat-value">{value?.toLocaleString() ?? '–'}</span>
+    </>
+  )
+  return onClick ? (
+    <button type="button" className="stat clickable" onClick={onClick} title={hint}>
+      {body}
+    </button>
+  ) : (
+    <div className="stat" title={hint}>
+      {body}
     </div>
   )
 }
