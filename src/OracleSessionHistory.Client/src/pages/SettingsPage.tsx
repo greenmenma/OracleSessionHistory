@@ -3,6 +3,7 @@ import { api, type DbLinkInfo, type LinkSource, type LinkSourceInput, type Targe
 import { useAsync } from '../hooks'
 import { fmtDateTime } from '../format'
 import ProcessSettingsSection from '../components/ProcessSettingsSection'
+import NotifySettingsSection from '../components/NotifySettingsSection'
 
 const ORACLE_SAMPLE =
   'User Id=MONITOR;Password=xxxx;Data Source=(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=dbhost)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=KOUKAI)))'
@@ -102,6 +103,8 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
       </section>
 
       <ProcessSettingsSection />
+
+      <NotifySettingsSection />
 
       {linkTarget && (
         <LinkSourcesSection target={linkTarget} targets={targets ?? []} providers={providers ?? ['Oracle']} onClose={() => setLinkTarget(undefined)} />

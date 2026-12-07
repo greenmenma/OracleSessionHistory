@@ -1,3 +1,4 @@
+using OracleSessionHistory.Core.Notifications;
 using Microsoft.EntityFrameworkCore;
 using OracleSessionHistory.Core.Data;
 using OracleSessionHistory.Core.DbLinks;
@@ -27,7 +28,7 @@ public sealed record SessionRow(string Type, string TargetName, DateTime LogonTi
 public static class SessionEndpoints
 {
     /// <summary>完全一致の検索で「端末なし（MACHINE が空）」を表す値。接続アプリ表の「(不明)」から遷移した場合に使う</summary>
-    public const string UnknownMachine = "(不明)";
+    public const string UnknownMachine = ConnectionTreeKinds.UnknownMachine;
 
     /// <summary>経由の条件（<see cref="SessionSearch.Via"/>）で、DB Link 経由ではない（直接の）接続を表す値。それ以外の値は経由した DB サーバー</summary>
     public const string DirectVia = "direct";

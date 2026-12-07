@@ -1,3 +1,4 @@
+using OracleSessionHistory.Core.Notifications;
 using Microsoft.EntityFrameworkCore;
 using OracleSessionHistory.Core.Data;
 using OracleSessionHistory.Core.DbLinks;
@@ -40,7 +41,7 @@ public sealed record ConnectionCountNode(
     IReadOnlyList<string> AuditPeriods, IReadOnlyDictionary<string, string>? Open, IReadOnlyList<ConnectionCountNode> Children,
     string Key = "", NodeNoteDto? Note = null, string? NoteKey = null, string? NameKey = null,
     IReadOnlyList<AssigneeDto>? PathAssignees = null, string? LastSql = null, DateTime? LastSqlAt = null,
-    IReadOnlyList<RouteDto>? Routes = null);
+    IReadOnlyList<RouteDto>? Routes = null, IReadOnlyList<string>? NotifyRecipients = null);
 
 /// <summary>アプリからの経路（同じ経路のセッションをまとめたもの）</summary>
 /// <param name="Hops">段（<see cref="RouteHopKinds"/>）。SQL の段の補足は最後に確認した SQL</param>
@@ -52,11 +53,11 @@ public sealed record AuditCoverage(string TargetName, DateTime? From, DateTime? 
 
 public static class ConnectionCountKinds
 {
-    public const string Machine = "machine";
-    public const string Exe = "exe";
-    public const string App = "app";
-    public const string DbLink = "dblink";
-    public const string Other = "other";
+    public const string Machine = ConnectionTreeKinds.Machine;
+    public const string Exe = ConnectionTreeKinds.Exe;
+    public const string App = ConnectionTreeKinds.App;
+    public const string DbLink = ConnectionTreeKinds.DbLink;
+    public const string Other = ConnectionTreeKinds.Other;
 }
 
 /// <summary>サマリー・接続数表の API</summary>
@@ -66,7 +67,7 @@ public static class ReportEndpoints
     public const string AppView = "app";
 
     /// <summary>アプリ別の行のキー（展開・縮小用）の接頭辞</summary>
-    private const string AppViewKeyPrefix = "byapp:";
+    private const string AppViewKeyPrefix = ConnectionTreeKinds.AppViewKeyPrefix;
 
     public static void MapReportEndpoints(this IEndpointRouteBuilder app)
     {
@@ -126,6 +127,8 @@ public static class ReportEndpoints
         {
             var t = await BuildConnectionTablesAsync(db, targetId, q, assignee, DateTime.Today, ct);
             var b = t.Buckets;
+            // 通知先に紐付けた行（🔔 表示用）
+            var notify = await NotificationEndpoints.RecipientNamesByKeyAsync(db, ct);
             return new
             {
                 periods = new
@@ -133,7 +136,7 @@ public static class ReportEndpoints
                     today = b.Today, d1 = b.D1, d2 = b.D2, d3 = b.D3, d4 = b.D4, d5 = b.D5, d6 = b.D6,
                     month1Start = b.Month1Start, month2Start = b.Month2Start,
                 },
-                nodes = view == AppView ? t.AppView : t.MachineView,
+                nodes = NotificationEndpoints.ApplyNotify(view == AppView ? t.AppView : t.MachineView, notify),
                 audit = t.Audit,
             };
         });

@@ -287,6 +287,8 @@ export interface ConnectionCountNode extends PeriodCounts {
   lastSqlAt: string | null
   /** アプリからの経路（下の段の無い行のみ。件数の多い順） */
   routes: Route[] | null
+  /** この行に紐付けた通知先の名前（未設定は null） */
+  notifyRecipients: string[] | null
 }
 
 /** 接続アプリ表の表示：端末別（端末 → 実行ファイル → アプリの木）・アプリ別（同じ名前のアプリを 1 行にした一覧。children は経路） */
@@ -420,6 +422,82 @@ export function qs(params: Record<string, string | number | boolean | null | und
   return s ? `?${s}` : ''
 }
 
+/** メールの送信方式：SMTP サーバーへ送る／フォルダ（logs/mail）に .eml を保存する（デバッグ用） */
+export type MailDeliveryMethod = 'Smtp' | 'Pickup'
+
+/** メールの送信設定（パスワードは返さない） */
+export interface MailSettings {
+  enabled: boolean
+  deliveryMethod: MailDeliveryMethod
+  smtpHost: string | null
+  smtpPort: number
+  useSsl: boolean
+  userName: string | null
+  hasPassword: boolean
+  from: string | null
+  /** 画面の URL（通知メールにセッションへのリンクを入れる） */
+  baseUrl: string | null
+  updatedAt: string | null
+}
+
+/** メールの送信設定の入力（password は null・"********" で変更なし、空文字で消去） */
+export interface MailSettingsInput {
+  enabled: boolean
+  deliveryMethod: MailDeliveryMethod
+  smtpHost: string | null
+  smtpPort: number
+  useSsl: boolean
+  userName: string | null
+  password: string | null
+  from: string | null
+  baseUrl: string | null
+}
+
+/** 通知方法：接続ごと／1 時間ごとにまとめて */
+export type NotifyMode = 'Each' | 'Hourly'
+
+/** 通知先に紐付けた接続アプリ表の行 */
+export interface NotifyRule {
+  id: number
+  nodeKey: string
+  label: string
+  createdAt: string
+}
+
+export interface NotifyRecipient {
+  id: number
+  name: string
+  /** メールアドレス（カンマ区切り） */
+  emails: string
+  mode: NotifyMode
+  enabled: boolean
+  rules: NotifyRule[]
+}
+
+export interface NotifyRecipientInput {
+  name: string
+  emails: string
+  mode: NotifyMode
+  enabled: boolean
+}
+
+/** 通知の送信履歴 */
+export interface NotifyLog {
+  id: number
+  matchedAt: string
+  /** 送信した時刻（null は未送信） */
+  sentAt: string | null
+  attempts: number
+  error: string | null
+  recipientName: string
+  ruleLabel: string | null
+  sessionId: number
+  machine: string | null
+  appName: string | null
+  /** 送れないまま 24 時間を過ぎてあきらめた */
+  gaveUp: boolean
+}
+
 export const api = {
   providers: () => request<string[]>('GET', 'api/providers'),
   targets: () => request<Target[]>('GET', 'api/targets'),
@@ -469,4 +547,22 @@ export const api = {
    */
   saveNodeNote: (nodeKey: string | null, nameKey: string | null, note: NodeNote) =>
     request<{ note: NodeNote | null }>('PUT', 'api/node-notes', { nodeKey, nameKey, ...note }),
+
+  mailSettings: () => request<MailSettings>('GET', 'api/mail-settings'),
+  updateMailSettings: (s: MailSettingsInput) => request<MailSettings>('PUT', 'api/mail-settings', s),
+  /** 入力中の設定（未保存）でテスト送信する */
+  testMail: (to: string, settings: MailSettingsInput) =>
+    request<{ ok: boolean; error: string | null }>('POST', 'api/mail-settings/test', { to, settings }),
+  notifyRecipients: () => request<NotifyRecipient[]>('GET', 'api/notify-recipients'),
+  createNotifyRecipient: (r: NotifyRecipientInput) => request<NotifyRecipient>('POST', 'api/notify-recipients', r),
+  updateNotifyRecipient: (id: number, r: NotifyRecipientInput) => request<NotifyRecipient>('PUT', `api/notify-recipients/${id}`, r),
+  deleteNotifyRecipient: (id: number) => request<void>('DELETE', `api/notify-recipients/${id}`),
+  deleteNotifyRule: (recipientId: number, ruleId: number) =>
+    request<void>('DELETE', `api/notify-recipients/${recipientId}/rules/${ruleId}`),
+  /** 接続アプリ表の行に紐付けた通知先の ID */
+  notifyRulesOf: (key: string) => request<number[]>('GET', `api/notify-rules${qs({ key })}`),
+  /** 接続アプリ表の行の紐付けを、指定した通知先だけにする */
+  saveNotifyRules: (nodeKey: string, label: string, recipientIds: number[]) =>
+    request<void>('PUT', 'api/notify-rules', { nodeKey, label, recipientIds }),
+  notifyLogs: () => request<NotifyLog[]>('GET', 'api/notify-logs'),
 }

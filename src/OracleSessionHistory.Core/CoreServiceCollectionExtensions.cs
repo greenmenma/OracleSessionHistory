@@ -5,6 +5,7 @@ using OracleSessionHistory.Core.Collection.Demo;
 using OracleSessionHistory.Core.Collection.Oracle;
 using OracleSessionHistory.Core.Data;
 using OracleSessionHistory.Core.DbLinks;
+using OracleSessionHistory.Core.Notifications;
 using OracleSessionHistory.Core.Processes;
 using OracleSessionHistory.Core.Services;
 using OracleSessionHistory.Core.Users;
@@ -44,6 +45,10 @@ public static class CoreServiceCollectionExtensions
             ? sp.GetRequiredService<AdUserDirectory>()
             : new DemoUserDirectory());
         services.AddSingleton<UserNameService>();
+
+        // 接続の通知（メール）
+        services.AddSingleton<IMailSender, SmtpMailSender>();
+        services.AddSingleton<NotificationService>();
 
         services.AddSingleton<CollectionService>();
         return services;

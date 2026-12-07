@@ -36,6 +36,7 @@
 | `LinkSources` | DB Link 接続元 DB（接続文字列・監視する DB Link） |
 | `DbLinkUsages` | 接続元 DB で DB Link を使っていたセッション |
 | `ProcessInspectionSettings` | 接続元サーバーのプロセス情報取得の設定（1 行） |
+| `MailSettings` / `NotifyRecipients` / `NotifyRules` / `NotifyLogs` | 接続の通知（メールの送信設定・通知先・紐付けた行・通知の記録。[notification.md](notification.md)） |
 
 `Sessions` の一意キーは `(TargetId, InstId, Sid, Serial, LogonTime)` です。SID と SERIAL# は再利用されるため、ログオン時刻もキーに含めています。
 
@@ -66,6 +67,10 @@
 
 `Sessions` の `AppName`（一覧・集計のキー）は、Batch の `ProcessInfoCollector` → `ProcessInfoService` が接続元サーバーの WMI/CIM（`CimProcessInspector`）から取得したプロセス情報で確定します。セッション収集とは独立したループで、失敗してもセッションの記録には影響しません。詳細は [process-info.md](process-info.md)。
 
+## 接続の通知
+
+通知先に紐付けた接続アプリ表の行に当たる接続を、Batch の `NotificationCollector` → `NotificationService` が 1 分ごとに照合してメールを送ります。セッション収集とは独立したループです。詳細は [notification.md](notification.md)。
+
 ## Provider（データソースの種類）
 
 | Provider | 実装 | 用途 |
@@ -88,3 +93,5 @@
 | `ProcessInfoCollector` (Batch) / `ProcessInfoService` (Core) | 接続元プロセス情報の定期取得・ホスト単位のバックオフ |
 | `CimProcessInspector` / `DemoProcessInspector` (Core) | WMI/CIM でのプロセス情報取得（Windows のみ）／デモ用 |
 | `AppIdentifier` / `ClientProcessRules` (Core) | アプリ名の決定、ホスト名・PID・プール名の抽出、誤紐付けの判定（純粋関数） |
+| `NotificationCollector` (Batch) / `NotificationService` (Core) | 接続の通知の定期実行・照合とメール送信 |
+| `AccessRuleMatcher` / `NotificationMessageBuilder` (Core) | 接続アプリ表の行とセッションの照合、通知メールの文面（純粋関数） |

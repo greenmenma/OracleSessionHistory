@@ -104,20 +104,30 @@ function sessionOnlyLabel(f: Filters): string | undefined {
   return undefined
 }
 
+/** クエリの sessionId（詳細を開くセッション） */
+function sessionIdOf(query: URLSearchParams): number | undefined {
+  const id = Number(query.get('sessionId'))
+  return Number.isInteger(id) && id > 0 ? id : undefined
+}
+
 export default function SessionsPage({ targetId, query }: { targetId?: number; query: URLSearchParams }) {
   const queryKey = query.toString()
   const [form, setForm] = useState<Filters>(() => fromQuery(query))
   const [filters, setFilters] = useState<Filters>(() => fromQuery(query))
   const [page, setPage] = useState(1)
   const [autoRefresh, setAutoRefresh] = useState(true)
-  const [selected, setSelected] = useState<number>()
+  // 通知メール・送信履歴のリンク（sessionId）からはそのセッションの詳細を開く
+  const [selected, setSelected] = useState<number | undefined>(() => sessionIdOf(query))
 
   // サマリー等からの遷移でクエリが変わった場合は条件を置き換える。
   // 自分で検索条件を URL に書いた（replaceQuery）だけの場合は、入力途中のフォームを消さないよう何もしない
   const filtersRef = useRef(filters)
   filtersRef.current = filters
   useEffect(() => {
-    const f = fromQuery(new URLSearchParams(queryKey))
+    const q = new URLSearchParams(queryKey)
+    const linked = sessionIdOf(q)
+    if (linked !== undefined) setSelected(linked)
+    const f = fromQuery(q)
     if (JSON.stringify(f) === JSON.stringify(filtersRef.current)) return
     setForm(f)
     setFilters(f)

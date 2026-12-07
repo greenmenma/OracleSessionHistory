@@ -19,6 +19,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DirectoryUser> DirectoryUsers => Set<DirectoryUser>();
     public DbSet<AppNodeNote> AppNodeNotes => Set<AppNodeNote>();
     public DbSet<AppNodeAssignee> AppNodeAssignees => Set<AppNodeAssignee>();
+    public DbSet<MailSettings> MailSettings => Set<MailSettings>();
+    public DbSet<NotifyRecipient> NotifyRecipients => Set<NotifyRecipient>();
+    public DbSet<NotifyRule> NotifyRules => Set<NotifyRule>();
+    public DbSet<NotifyLog> NotifyLogs => Set<NotifyLog>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -98,6 +102,45 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.UserName).HasMaxLength(256);
             e.Property(x => x.DnsSuffix).HasMaxLength(256);
+        });
+
+        b.Entity<MailSettings>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.DeliveryMethod).HasMaxLength(20);
+            e.Property(x => x.SmtpHost).HasMaxLength(256);
+            e.Property(x => x.UserName).HasMaxLength(256);
+            e.Property(x => x.From).HasMaxLength(256);
+            e.Property(x => x.BaseUrl).HasMaxLength(500);
+        });
+
+        b.Entity<NotifyRecipient>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(NotifyLimits.NameLength);
+            e.Property(x => x.Emails).HasMaxLength(NotifyLimits.EmailsLength);
+            e.Property(x => x.Mode).HasMaxLength(20);
+            e.HasMany(x => x.Rules).WithOne().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<NotifyRule>(e =>
+        {
+            e.Property(x => x.NodeKey).HasMaxLength(NotifyLimits.NodeKeyLength);
+            e.Property(x => x.Label).HasMaxLength(NotifyLimits.LabelLength);
+            // 同じ通知先に同じ行は 1 回だけ。接続アプリ表の行の 🔔 はキーで探す
+            e.HasIndex(x => new { x.RecipientId, x.NodeKey }).IsUnique();
+            e.HasIndex(x => x.NodeKey);
+        });
+
+        b.Entity<NotifyLog>(e =>
+        {
+            // 1 接続は通知先ごとに 1 回だけ通知する
+            e.HasIndex(x => new { x.RecipientId, x.SessionId }).IsUnique();
+            e.HasIndex(x => new { x.RecipientId, x.SentAt });
+            e.HasIndex(x => x.MatchedAt);
+            e.HasIndex(x => x.SessionId);
+            e.Property(x => x.Error).HasMaxLength(NotifyLimits.ErrorLength);
+            // セッション・紐付けへの外部キーは張らない（連鎖経路の衝突を避ける。セッション削除は AppDbMaintenance）
+            e.HasOne<NotifyRecipient>().WithMany().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<LinkSource>(e =>
