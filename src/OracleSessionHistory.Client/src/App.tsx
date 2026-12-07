@@ -49,7 +49,7 @@ export default function App() {
       page = <SessionsPage targetId={effectiveTargetId} query={route.query} />
       break
     case '/settings':
-      page = <SettingsPage onChanged={loadTargets} />
+      page = <SettingsPage onChanged={loadTargets} query={route.query} />
       break
     default:
       page = <SummaryPage targetId={effectiveTargetId} />

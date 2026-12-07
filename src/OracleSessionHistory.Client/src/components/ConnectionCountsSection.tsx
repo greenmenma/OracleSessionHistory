@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { api, UNASSIGNED, type Assignee, type ConnectionCountNode, type ConnectionView, type PeriodCounts } from '../api'
 import { useAsync } from '../hooks'
-import { fmtDate, fmtDateTime } from '../format'
+import { fmtDate, fmtDateTime, fmtDateTimeShort } from '../format'
 import { navigate } from '../router'
 import { UserList } from './UserName'
 import { RouteList } from './RouteView'
@@ -249,8 +249,7 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
           <UserList accounts={n.owners} />
         </td>
         <td className={`num ${n.connected === 0 ? 'zero' : ''}`}>{n.connected}</td>
-        <td className="nowrap">{fmtDateTime(n.lastSeenAt)}</td>
-        <LastSqlCell n={n} />
+        {/* 日ごとの件数を接続中の直後に置く（移行の確認でいちばん見る列。最終確認・最終SQL はその後ろ） */}
         {columns.map((c, i) => {
           const v = n[c.key]
           const audit = n.auditPeriods.includes(c.key)
@@ -270,6 +269,10 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
             </td>
           )
         })}
+        <td className="nowrap sep" title={fmtDateTime(n.lastSeenAt)}>
+          {fmtDateTimeShort(n.lastSeenAt)}
+        </td>
+        <LastSqlCell n={n} />
         <td className="nowrap sep sticky-right">
           {n.open && (
             <button type="button" className="small" onClick={() => navigate('/sessions', n.open!)} title="この行のセッション履歴を表示">
@@ -321,12 +324,14 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
       </div>
       {error && <div className="alert error">{error}</div>}
       {audits.length > 0 && (
-        <div className="audit-note muted">
-          端末の行の件数は DBA_AUDIT_SESSION（監査証跡）のログオン件数です（下の段はこのシステムが取得したセッション数）。
-          <span className="audit-mark">※</span> は監査証跡の件数が無く、このシステムの履歴の件数を表示している列です。
+        // 件数の意味の説明はツールチップに出し、画面には期間だけを 1 行で出す
+        <div
+          className="audit-note muted"
+          title={'端末の行の件数は DBA_AUDIT_SESSION（監査証跡）のログオン件数です（下の段はこのシステムが取得したセッション数）。\n※ は監査証跡の件数が無く、このシステムの履歴の件数を表示している列です。'}
+        >
+          端末の行は監査証跡のログオン件数（<span className="audit-mark">※</span>は履歴の件数）ⓘ
           {audits.map((a) => (
-            <span key={a.targetName}>
-              {' '}
+            <span key={a.targetName} className="audit-target">
               {a.targetName}：{a.from && a.lastDay ? `${fmtDate(a.from)} 〜 ${fmtDate(a.lastDay)}` : '監査の件数なし'}（取得 {fmtDateTime(a.fetchedAt)}）
               {a.error && <span className="error-text"> 取得できませんでした：{a.error}</span>}
             </span>
@@ -345,10 +350,9 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
           </span>
           <span className="tree-levels">
             {levels > 0 && (
-              <>
-                <button type="button" className="small" onClick={() => setCollapsed(new Set())} title="すべての段を表示">
-                  全展開
-                </button>
+              // 表示する段の切り替え（1 は端末だけ、すべては全展開）
+              <span className="segmented" role="group" aria-label="表示する段">
+                <span className="segmented-label">表示する段</span>
                 {Array.from({ length: levels }, (_, i) => (
                   <button
                     key={i}
@@ -357,10 +361,13 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
                     onClick={() => showLevel(i)}
                     title={i === 0 ? '端末だけを表示（全縮小）' : `${levelNames[i] ?? `${i + 1} 段目`}までを表示`}
                   >
-                    {i === 0 ? '全縮小' : `${i + 1} 段目まで`}
+                    {i + 1}
                   </button>
                 ))}
-              </>
+                <button type="button" className="small" onClick={() => setCollapsed(new Set())} title="すべての段を表示（全展開）">
+                  すべて
+                </button>
+              </span>
             )}
             <a
               className="button-link small"
@@ -380,16 +387,16 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
                 <th>担当者</th>
                 <th>実行ユーザ</th>
                 <th className="num">接続中</th>
-                <th>最終確認</th>
-                <th title="この行のセッションのうち、最後に確認したセッションが実行中／直前に実行した SQL（収集時に取得したもの）">最終SQL</th>
-                {columns.map((c) => (
-                  <th key={c.key} className="num">
+                {columns.map((c, i) => (
+                  <th key={c.key} className={`num ${i >= 7 ? 'sep' : ''}`}>
                     {c.label}
                     {data && c.key !== 'month1' && c.key !== 'month2' && (
                       <div className="th-sub">{fmtDate(data.periods[c.period]).slice(5)}</div>
                     )}
                   </th>
                 ))}
+                <th className="sep">最終確認</th>
+                <th title="この行のセッションのうち、最後に確認したセッションが実行中／直前に実行した SQL（収集時に取得したもの）">最終SQL</th>
                 <th className="sep sticky-right">セッション履歴</th>
               </tr>
             </thead>
@@ -408,13 +415,13 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
                 <tr>
                   <td colSpan={3}>合計</td>
                   <td className="num">{nodes.reduce((a, n) => a + n.connected, 0).toLocaleString()}</td>
-                  <td />
-                  <td />
                   {totals.map((t, i) => (
                     <td key={i} className={`num ${i >= 7 ? 'sep' : ''}`}>
                       {t.toLocaleString()}
                     </td>
                   ))}
+                  <td className="sep" />
+                  <td />
                   <td className="sep sticky-right" />
                 </tr>
               </tfoot>
@@ -583,7 +590,9 @@ function PathDialog({
                     <UserList accounts={p.owners} />
                   </td>
                   <td className={`num ${p.connected === 0 ? 'zero' : ''}`}>{p.connected}</td>
-                  <td className="nowrap">{fmtDateTime(p.lastSeenAt)}</td>
+                  <td className="nowrap" title={fmtDateTime(p.lastSeenAt)}>
+                    {fmtDateTimeShort(p.lastSeenAt)}
+                  </td>
                   {shown.map((c) => {
                     const v = p[c.key]
                     const heat = c.key === 'today' && v > 0 ? 0.08 + (v / max) * 0.5 : 0

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api, type DbLinkInfo, type LinkSource, type LinkSourceInput, type Target, type TargetInput } from '../api'
 import { useAsync } from '../hooks'
 import { fmtDateTime } from '../format'
+import { replaceQuery } from '../router'
 import ProcessSettingsSection from '../components/ProcessSettingsSection'
 import NotifySettingsSection from '../components/NotifySettingsSection'
 
@@ -20,7 +21,22 @@ const emptyTarget: TargetInput = {
   description: '',
 }
 
-export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
+/** 設定のタブ（URL の ?tab= に残す） */
+const settingsTabs = [
+  { id: 'targets', label: '監視対象' },
+  { id: 'process', label: '接続アプリの特定' },
+  { id: 'notify', label: '接続の通知' },
+] as const
+
+type SettingsTab = (typeof settingsTabs)[number]['id']
+
+function tabOf(query: URLSearchParams): SettingsTab {
+  const t = query.get('tab')
+  return settingsTabs.find((x) => x.id === t)?.id ?? 'targets'
+}
+
+export default function SettingsPage({ onChanged, query }: { onChanged: () => void; query: URLSearchParams }) {
+  const tab = tabOf(query)
   const { data: targets, error, reload } = useAsync(() => api.targets(), [], 5000)
   const { data: providers } = useAsync(() => api.providers(), [])
   const [editing, setEditing] = useState<{ id?: number; input: TargetInput }>()
@@ -43,9 +59,11 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
       <div className="page-head">
         <h1>設定</h1>
       </div>
+      <SettingsTabs current={tab} />
       {error && <div className="alert error">{error}</div>}
 
-      <section className="card">
+      {tab === 'targets' && (
+      <section className="card" role="tabpanel" aria-labelledby="settings-tab-targets">
         <div className="table-head">
           <h2>監視対象</h2>
           <button className="primary" onClick={() => setEditing({ input: { ...emptyTarget } })}>
@@ -101,12 +119,21 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
           </table>
         </div>
       </section>
+      )}
 
-      <ProcessSettingsSection />
+      {tab === 'process' && (
+        <div role="tabpanel" aria-labelledby="settings-tab-process">
+          <ProcessSettingsSection />
+        </div>
+      )}
 
-      <NotifySettingsSection />
+      {tab === 'notify' && (
+        <div role="tabpanel" aria-labelledby="settings-tab-notify">
+          <NotifySettingsSection />
+        </div>
+      )}
 
-      {linkTarget && (
+      {tab === 'targets' && linkTarget && (
         <LinkSourcesSection target={linkTarget} targets={targets ?? []} providers={providers ?? ['Oracle']} onClose={() => setLinkTarget(undefined)} />
       )}
 
@@ -122,6 +149,43 @@ export default function SettingsPage({ onChanged }: { onChanged: () => void }) {
           }}
         />
       )}
+    </div>
+  )
+}
+
+/**
+ * 設定のタブ。選んだタブは URL に残すため、矢印キーはフォーカスの移動だけにして Enter・Space・クリックで切り替える
+ */
+function SettingsTabs({ current }: { current: SettingsTab }) {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    if (i < 0) return
+    const next =
+      e.key === 'ArrowRight' ? (i + 1) % buttons.length
+      : e.key === 'ArrowLeft' ? (i - 1 + buttons.length) % buttons.length
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? buttons.length - 1
+      : -1
+    if (next < 0) return
+    e.preventDefault()
+    buttons[next].focus()
+  }
+  return (
+    <div className="tabs" role="tablist" aria-label="設定の項目" onKeyDown={onKeyDown}>
+      {settingsTabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          id={`settings-tab-${t.id}`}
+          aria-selected={t.id === current}
+          tabIndex={t.id === current ? 0 : -1}
+          onClick={() => replaceQuery('/settings', { tab: t.id === 'targets' ? undefined : t.id })}
+        >
+          {t.label}
+        </button>
+      ))}
     </div>
   )
 }
