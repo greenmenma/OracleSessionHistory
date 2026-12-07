@@ -6,6 +6,7 @@ import { navigate } from '../router'
 import { UserList } from './UserName'
 import { RouteList } from './RouteView'
 import PersonPicker, { PersonChip } from './PersonPicker'
+import NotifyRuleDialog from './NotifyRuleDialog'
 
 type CountKey = keyof PeriodCounts
 
@@ -80,6 +81,35 @@ function branches(nodes: ConnectionCountNode[], depth = 0): { key: string; depth
 const levelNames = ['端末', '実行ファイル', 'プール・実行元・DB Link', '接続元の端末', '接続元の実行ファイル', '接続元のプール・実行元']
 
 /** 行の ✎ の説明 */
+/** 通知の紐付けに保存する行の表示名（端末別は経路、アプリ別はアプリ名） */
+function notifyLabel(n: ConnectionCountNode, flat: boolean): string {
+  if (flat) return n.note?.displayName ? `${n.note.displayName}（${n.label}）` : n.label
+  return n.key
+    .split('\n')
+    .map((p) => {
+      const i = p.indexOf(':')
+      const kind = p.slice(0, i)
+      const name = p.slice(i + 1)
+      return kind === 'dblink' ? `DB Link ${name}` : name
+    })
+    .join(' → ')
+}
+
+/** 行の 🔔（通知先に紐付けた行は常に表示） */
+function NotifyBell({ n, onClick }: { n: ConnectionCountNode; onClick: () => void }) {
+  const names = n.notifyRecipients ?? []
+  return (
+    <button
+      type="button"
+      className={`notify-bell ${names.length > 0 ? 'on' : ''}`}
+      onClick={onClick}
+      title={names.length > 0 ? `接続を通知：${names.join('、')}` : 'この行の接続をメールで通知する'}
+    >
+      🔔
+    </button>
+  )
+}
+
 function editTitle(n: ConnectionCountNode): string {
   if (!n.noteKey) return '日本語名（アプリ単位で共通）を設定'
   if (!n.nameKey) return 'メモ・担当者を設定（日本語名はアプリ別の一覧で設定）'
@@ -100,6 +130,8 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
   )
   const suggestions = useAsync(() => api.assignees(), [], undefined)
   const [editing, setEditing] = useState<ConnectionCountNode>()
+  // 通知の紐付けを編集している行
+  const [notifying, setNotifying] = useState<{ key: string; label: string }>()
   // 経路を表示しているアプリ別の行のキー（再読み込み後も最新の行を表示する）
   const [pathsOf, setPathsOf] = useState<string>()
   // アプリ別は木にしない（下の段は経路のダイアログで表示する）
@@ -177,6 +209,7 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
                   ✎
                 </button>
               )}
+              <NotifyBell n={n} onClick={() => setNotifying({ key: n.key, label: notifyLabel(n, flat) })} />
               {n.detail && (
                 <div className="app-detail" title={n.detail}>
                   {n.detail}
@@ -391,7 +424,25 @@ export default function ConnectionCountsSection({ targetId }: { targetId?: numbe
       </section>
 
       {pathsNode && (
-        <PathDialog app={pathsNode} max={max} blocked={!!editing} onEdit={setEditing} onClose={() => setPathsOf(undefined)} />
+        <PathDialog
+          app={pathsNode}
+          max={max}
+          blocked={!!editing || !!notifying}
+          onEdit={setEditing}
+          onNotify={(p) => setNotifying({ key: p.key, label: p.label })}
+          onClose={() => setPathsOf(undefined)}
+        />
+      )}
+      {notifying && (
+        <NotifyRuleDialog
+          nodeKey={notifying.key}
+          label={notifying.label}
+          onClose={() => setNotifying(undefined)}
+          onSaved={() => {
+            setNotifying(undefined)
+            void reload()
+          }}
+        />
       )}
       {editing && (
         <NodeNoteEditor
@@ -436,12 +487,14 @@ function PathDialog({
   max,
   blocked,
   onEdit,
+  onNotify,
   onClose,
 }: {
   app: ConnectionCountNode
   max: number
   blocked: boolean
   onEdit: (n: ConnectionCountNode) => void
+  onNotify: (n: ConnectionCountNode) => void
   onClose: () => void
 }) {
   useEffect(() => {
@@ -491,6 +544,7 @@ function PathDialog({
                           ✎
                         </button>
                       )}
+                      <NotifyBell n={p} onClick={() => onNotify(p)} />
                       {p.routes && p.routes.length > 0 ? (
                         <RouteList routes={p.routes} />
                       ) : (

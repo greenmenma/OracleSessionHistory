@@ -342,3 +342,17 @@ div.route-sql { background: none; color: var(--muted); font-size: 11px; margin-t
 .path-machine { font-size: 11px; margin-top: 3px; }
 .path-label .route-list { margin-top: 2px; min-width: 520px; }
 .small-text { font-size: 11px; font-weight: 400; display: block; }
+
+/* 接続の通知 */
+.table-head.sub-head { margin-top: 16px; }
+.table-head.sub-head h3 { margin: 0; border: none; padding: 0; }
+.notify-mail { margin-top: 8px; }
+.stack-form .row.inner-row, .modal .row.inner-row { grid-template-columns: 120px 1fr; }
+.stack-form .row label.check.align-end, .modal .row label.check.align-end { flex-direction: row; align-self: end; padding-bottom: 8px; color: var(--text); font-size: 13px; }
+.notify-rule { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; font-size: 13px; }
+.notify-choice { align-items: flex-start; }
+.notify-choice .badge { margin-left: 6px; }
+.notify-logs { max-height: 360px; overflow-y: auto; }
+button.notify-bell { background: none; border: none; padding: 0 2px; font-size: 12px; opacity: 0; filter: grayscale(1); }
+tr:hover button.notify-bell, button.notify-bell:focus { opacity: .8; }
+button.notify-bell.on { opacity: 1; filter: none; }
