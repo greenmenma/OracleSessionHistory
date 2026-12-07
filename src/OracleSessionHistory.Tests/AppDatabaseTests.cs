@@ -187,5 +187,64 @@ public sealed class AppDatabaseTests
             Assert.False(await db.DbLinkUsages.AnyAsync());
             Assert.False(await AppDbMaintenance.DeleteTargetAsync(db, targetB, default));
         }
+
+        /// <summary>通知先・紐付けと、セッションへの送信履歴を作る</summary>
+        private (int RecipientId, long LogId) SeedNotify(long sessionId)
+        {
+            using var db = new AppDbContext(_options);
+            var r = new NotifyRecipient
+            {
+                Name = "移行チーム", Emails = "a@example.local", Mode = NotifyModes.Each, Enabled = true,
+                CreatedAt = DateTime.Now, UpdatedAt = DateTime.Now,
+                Rules = [new NotifyRule { NodeKey = "machine:WEB01", Label = "WEB01", CreatedAt = DateTime.Now }],
+            };
+            db.NotifyRecipients.Add(r);
+            db.SaveChanges();
+            var log = new NotifyLog { RecipientId = r.Id, RuleId = r.Rules[0].Id, SessionId = sessionId, MatchedAt = DateTime.Now };
+            db.NotifyLogs.Add(log);
+            db.SaveChanges();
+            return (r.Id, log.Id);
+        }
+
+        [Fact]
+        public async Task 保持期間切れのセッションの送信履歴も消え紐付けは残る()
+        {
+            var now = DateTime.Now;
+            var (_, _, sessionId, _) = Seed(sessionLastSeen: now.AddDays(-200), usageLastSeen: now);
+            SeedNotify(sessionId);
+
+            await using var db = new AppDbContext(_options);
+            await AppDbMaintenance.DeleteExpiredAsync(db, now.AddDays(-100), default);
+
+            Assert.False(await db.NotifyLogs.AnyAsync());
+            Assert.Equal(1, await db.NotifyRules.CountAsync());
+        }
+
+        [Fact]
+        public async Task 監視対象を削除するとそのセッションの送信履歴も消える()
+        {
+            var now = DateTime.Now;
+            var (targetA, _, sessionId, _) = Seed(now, now);
+            SeedNotify(sessionId);
+
+            await using var db = new AppDbContext(_options);
+            Assert.True(await AppDbMaintenance.DeleteTargetAsync(db, targetA, default));
+
+            Assert.False(await db.NotifyLogs.AnyAsync());
+        }
+
+        [Fact]
+        public async Task 通知先を削除すると紐付けと送信履歴も消える()
+        {
+            var now = DateTime.Now;
+            var (_, _, sessionId, _) = Seed(now, now);
+            var (recipientId, _) = SeedNotify(sessionId);
+
+            await using var db = new AppDbContext(_options);
+            await db.NotifyRecipients.Where(r => r.Id == recipientId).ExecuteDeleteAsync();
+
+            Assert.False(await db.NotifyRules.AnyAsync());
+            Assert.False(await db.NotifyLogs.AnyAsync());
+        }
     }
 }

@@ -331,6 +331,52 @@ namespace OracleSessionHistory.Migrations.Sqlite.Migrations
                     b.ToTable("LinkSources");
                 });
 
+            modelBuilder.Entity("OracleSessionHistory.Core.Entities.MailSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BaseUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DeliveryMethod")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("From")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Password")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SmtpHost")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SmtpPort")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("UseSsl")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UserName")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("MailSettings");
+                });
+
             modelBuilder.Entity("OracleSessionHistory.Core.Entities.MonitorTarget", b =>
                 {
                     b.Property<int>("Id")
@@ -408,6 +454,121 @@ namespace OracleSessionHistory.Migrations.Sqlite.Migrations
                         .IsUnique();
 
                     b.ToTable("Targets");
+                });
+
+            modelBuilder.Entity("OracleSessionHistory.Core.Entities.NotifyLog", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastAttemptAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("MatchedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RecipientId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("RuleId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("SentAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("SessionId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MatchedAt");
+
+                    b.HasIndex("SessionId");
+
+                    b.HasIndex("RecipientId", "SentAt");
+
+                    b.HasIndex("RecipientId", "SessionId")
+                        .IsUnique();
+
+                    b.ToTable("NotifyLogs");
+                });
+
+            modelBuilder.Entity("OracleSessionHistory.Core.Entities.NotifyRecipient", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Emails")
+                        .IsRequired()
+                        .HasMaxLength(2600)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("LastDigestAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("NotifyRecipients");
+                });
+
+            modelBuilder.Entity("OracleSessionHistory.Core.Entities.NotifyRule", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NodeKey")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RecipientId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NodeKey");
+
+                    b.HasIndex("RecipientId", "NodeKey")
+                        .IsUnique();
+
+                    b.ToTable("NotifyRules");
                 });
 
             modelBuilder.Entity("OracleSessionHistory.Core.Entities.ProcessInspectionSettings", b =>
@@ -715,6 +876,24 @@ namespace OracleSessionHistory.Migrations.Sqlite.Migrations
                     b.Navigation("Target");
                 });
 
+            modelBuilder.Entity("OracleSessionHistory.Core.Entities.NotifyLog", b =>
+                {
+                    b.HasOne("OracleSessionHistory.Core.Entities.NotifyRecipient", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OracleSessionHistory.Core.Entities.NotifyRule", b =>
+                {
+                    b.HasOne("OracleSessionHistory.Core.Entities.NotifyRecipient", null)
+                        .WithMany("Rules")
+                        .HasForeignKey("RecipientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("OracleSessionHistory.Core.Entities.TrackedSession", b =>
                 {
                     b.HasOne("OracleSessionHistory.Core.Entities.MonitorTarget", "Target")
@@ -734,6 +913,11 @@ namespace OracleSessionHistory.Migrations.Sqlite.Migrations
             modelBuilder.Entity("OracleSessionHistory.Core.Entities.MonitorTarget", b =>
                 {
                     b.Navigation("LinkSources");
+                });
+
+            modelBuilder.Entity("OracleSessionHistory.Core.Entities.NotifyRecipient", b =>
+                {
+                    b.Navigation("Rules");
                 });
 
             modelBuilder.Entity("OracleSessionHistory.Core.Entities.TrackedSession", b =>
