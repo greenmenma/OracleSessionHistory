@@ -381,8 +381,21 @@ public sealed class NotificationServiceTests : IDisposable
         Recipient(enabled: false);
         Add();
 
-        Assert.Equal(new NotificationRunResult(0, 0, 0), await Run());
+        Assert.Equal(new NotificationRunResult(0, 0, 0, NotificationService.IdleReasons.NoRecipients), await Run());
         Assert.Empty(Logs());
+    }
+
+    [Fact]
+    public async Task 送信設定が無ければ理由を返す()
+    {
+        Recipient();
+        using (var db = _factory.CreateDbContext())
+        {
+            db.MailSettings.RemoveRange(db.MailSettings);
+            db.SaveChanges();
+        }
+
+        Assert.Equal(NotificationService.IdleReasons.NoSettings, (await Run()).Idle);
     }
 
     [Fact]
@@ -396,7 +409,7 @@ public sealed class NotificationServiceTests : IDisposable
             db.SaveChanges();
         }
 
-        Assert.Equal(new NotificationRunResult(0, 0, 0), await Run());
+        Assert.Equal(new NotificationRunResult(0, 0, 0, NotificationService.IdleReasons.Disabled), await Run());
         Assert.Empty(Logs());
     }
 

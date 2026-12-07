@@ -57,7 +57,7 @@ export default function NotifySettingsSection() {
         改修が済んだアプリの接続が残っていないかの確認に使います。行の紐付けは、サマリーの接続アプリ表で各行の 🔔 から行います。
       </p>
 
-      <MailSettingsForm />
+      <MailSettingsForm recipients={recipients.data} />
 
       <div className="table-head sub-head">
         <h3>通知先</h3>
@@ -137,8 +137,19 @@ export default function NotifySettingsSection() {
   )
 }
 
+/** 保存済みの設定で通知が止まっている理由（画面に警告として出す） */
+function idleReasons(saved: MailSettings, dirty: boolean, recipients?: NotifyRecipient[]): string[] {
+  const reasons: string[] = []
+  if (!saved.updatedAt) reasons.push('メールの送信設定がまだ保存されていません。入力して「保存」してください（テスト送信だけでは保存されません）。')
+  else if (!saved.enabled) reasons.push('「通知メールを送る」がオフで保存されているため、接続の照合も送信もしていません。チェックを付けて「保存」してください。')
+  if (dirty) reasons.push('変更が保存されていません。テスト送信は入力中の設定で送りますが、通知メール（Batch）は保存した設定で送ります。')
+  if (recipients && !recipients.some((r) => r.enabled && r.rules.length > 0))
+    reasons.push('有効で、接続アプリ表の行を紐付けた通知先がありません。サマリーの接続アプリ表で、通知したい行の 🔔 から通知先を紐付けてください。')
+  return reasons
+}
+
 /** メールの送信設定（SMTP・差出人・画面の URL）とテスト送信 */
-function MailSettingsForm() {
+function MailSettingsForm({ recipients }: { recipients?: NotifyRecipient[] }) {
   const { data, error, reload } = useAsync(() => api.mailSettings(), [])
   const [f, setF] = useState<MailSettingsInput>()
   const [testTo, setTestTo] = useState('')
@@ -157,6 +168,8 @@ function MailSettingsForm() {
 
   const set = <K extends keyof MailSettingsInput>(k: K, v: MailSettingsInput[K]) => setF({ ...f, [k]: v })
   const smtp = f.deliveryMethod === 'Smtp'
+  const dirty = data !== undefined && (clearPassword || JSON.stringify(f) !== JSON.stringify(toForm(data)))
+  const reasons = data ? idleReasons(data, dirty, recipients) : []
 
   const run = async (action: () => Promise<{ ok: boolean; text: string }>) => {
     setBusy(true)
@@ -174,7 +187,9 @@ function MailSettingsForm() {
     void run(async () => {
       await api.updateMailSettings(f)
       await reload()
-      return { ok: true, text: '保存しました（Batch は次の周期から新しい設定を使います）' }
+      return f.enabled
+        ? { ok: true, text: '保存しました（Batch は次の周期から新しい設定を使います）' }
+        : { ok: true, text: '保存しました。「通知メールを送る」がオフのため、通知は送りません' }
     })
   }
 
@@ -191,6 +206,16 @@ function MailSettingsForm() {
         <h3>メールの送信</h3>
         {data?.updatedAt && <span className="muted">最終更新 {fmtDateTime(data.updatedAt)}</span>}
       </div>
+      {reasons.length > 0 && (
+        <div className="alert warn">
+          通知メールは送られません：
+          <ul>
+            {reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <label className="check">
         <input type="checkbox" checked={f.enabled} onChange={(e) => set('enabled', e.target.checked)} />
         通知メールを送る（オフの間は接続の照合もしません）

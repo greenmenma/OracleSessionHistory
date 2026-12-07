@@ -11,7 +11,8 @@ namespace OracleSessionHistory.Core.Notifications;
 /// <param name="Matched">新しく紐付けに当たった接続（通知先ごと）</param>
 /// <param name="Sent">送信できた接続</param>
 /// <param name="Failed">送信に失敗した接続</param>
-public sealed record NotificationRunResult(int Matched, int Sent, int Failed);
+/// <param name="Idle">照合しなかった理由（通知が止まっている場合。ログに出して設定の誤りに気づけるようにする）</param>
+public sealed record NotificationRunResult(int Matched, int Sent, int Failed, string? Idle = null);
 
 /// <summary>
 /// 通知先に紐付けた接続アプリ表の行に当たる接続を探し、メールを送る（Batch の NotificationCollector が定期的に呼ぶ）。
@@ -26,15 +27,24 @@ public sealed class NotificationService(IDbContextFactory<AppDbContext> dbFactor
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var settings = await db.MailSettings.AsNoTracking().FirstOrDefaultAsync(ct);
-        if (settings is not { Enabled: true }) return new(0, 0, 0);
+        if (settings is null) return new(0, 0, 0, IdleReasons.NoSettings);
+        if (!settings.Enabled) return new(0, 0, 0, IdleReasons.Disabled);
 
         var recipients = await db.NotifyRecipients.AsNoTracking().Include(r => r.Rules)
             .Where(r => r.Enabled && r.Rules.Any()).ToListAsync(ct);
-        if (recipients.Count == 0) return new(0, 0, 0);
+        if (recipients.Count == 0) return new(0, 0, 0, IdleReasons.NoRecipients);
 
         var matched = await MatchAsync(db, recipients, now, settle, ct);
         var (sent, failed) = await SendAsync(db, settings, recipients, now, ct);
         return new(matched, sent, failed);
+    }
+
+    /// <summary>通知が止まっている理由（ログに出す文言）</summary>
+    public static class IdleReasons
+    {
+        public const string NoSettings = "メールの送信設定が保存されていないため、通知しません";
+        public const string Disabled = "メールの送信設定で「通知メールを送る」がオフのため、通知しません";
+        public const string NoRecipients = "有効で、接続アプリ表の行を紐付けた通知先が無いため、通知しません";
     }
 
     /// <summary>メールアドレス（カンマ・セミコロン・改行区切り）を分ける</summary>
