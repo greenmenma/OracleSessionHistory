@@ -14,16 +14,18 @@ export default function NotifyRuleDialog({
   onSaved: () => void
 }) {
   const [recipients, setRecipients] = useState<NotifyRecipient[]>()
+  const [mailEnabled, setMailEnabled] = useState(true)
   const [checked, setChecked] = useState<Set<number>>(new Set())
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
 
   useEffect(() => {
     let alive = true
-    Promise.all([api.notifyRecipients(), api.notifyRulesOf(nodeKey)])
-      .then(([rs, ids]) => {
+    Promise.all([api.notifyRecipients(), api.notifyRulesOf(nodeKey), api.mailSettings()])
+      .then(([rs, ids, mail]) => {
         if (!alive) return
         setRecipients(rs)
+        setMailEnabled(mail.enabled)
         setChecked(new Set(ids))
       })
       .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : String(e)))
@@ -67,6 +69,12 @@ export default function NotifyRuleDialog({
           紐付けた時点で接続中のセッションも 1 回通知します。
         </p>
         {error && <div className="alert error">{error}</div>}
+        {!mailEnabled && (
+          <div className="alert warn">
+            メールの送信設定で「通知メールを送る」がオフのため、通知は送られません。
+            <a href="#/settings?tab=notify">設定 → 接続の通知</a> でチェックを付けて保存してください。
+          </div>
+        )}
         {recipients === undefined && !error && <div className="muted">読み込み中…</div>}
         {recipients?.length === 0 && (
           <div className="alert info">
