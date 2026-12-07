@@ -1,3 +1,4 @@
+using OracleSessionHistory.Core.Notifications;
 using Microsoft.EntityFrameworkCore;
 using OracleSessionHistory.Core.Data;
 using OracleSessionHistory.Core.DbLinks;
@@ -52,11 +53,11 @@ public sealed record AuditCoverage(string TargetName, DateTime? From, DateTime? 
 
 public static class ConnectionCountKinds
 {
-    public const string Machine = "machine";
-    public const string Exe = "exe";
-    public const string App = "app";
-    public const string DbLink = "dblink";
-    public const string Other = "other";
+    public const string Machine = ConnectionTreeKinds.Machine;
+    public const string Exe = ConnectionTreeKinds.Exe;
+    public const string App = ConnectionTreeKinds.App;
+    public const string DbLink = ConnectionTreeKinds.DbLink;
+    public const string Other = ConnectionTreeKinds.Other;
 }
 
 /// <summary>サマリー・接続数表の API</summary>
@@ -66,7 +67,7 @@ public static class ReportEndpoints
     public const string AppView = "app";
 
     /// <summary>アプリ別の行のキー（展開・縮小用）の接頭辞</summary>
-    private const string AppViewKeyPrefix = "byapp:";
+    private const string AppViewKeyPrefix = ConnectionTreeKinds.AppViewKeyPrefix;
 
     public static void MapReportEndpoints(this IEndpointRouteBuilder app)
     {

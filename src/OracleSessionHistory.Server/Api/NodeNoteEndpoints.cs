@@ -1,3 +1,4 @@
+using OracleSessionHistory.Core.Notifications;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using OracleSessionHistory.Core.Data;
@@ -49,13 +50,13 @@ public sealed record NodeNoteInput(
 public static class ConnectionTreeKeys
 {
     /// <summary>段の区切り（名前に改行は含まれないため、別の経路と同じキーにならない）</summary>
-    public const char Separator = '\n';
+    public const char Separator = ConnectionTreeKinds.Separator;
 
     /// <summary>担当者での絞り込みで、担当者が決まっていない行を表す値</summary>
     public const string Unassigned = "(未設定)";
 
     /// <summary>アプリ単位の日本語名のキーの接頭辞（行のキーは端末「machine:」から始まるため重ならない）</summary>
-    public const string AppNamePrefix = "appname:";
+    public const string AppNamePrefix = ConnectionTreeKinds.AppNamePrefix;
 
     /// <summary>上の段のキーに、この段の「種類:名前」をつなげる</summary>
     public static string Of(string? parentKey, string kind, string label) =>
@@ -65,7 +66,7 @@ public static class ConnectionTreeKeys
     public static bool IsAppKey(string key) => key.StartsWith(AppNamePrefix, StringComparison.Ordinal);
 
     /// <summary>アプリ単位の日本語名のキー（大文字小文字は区別しない）</summary>
-    public static string AppKeyOf(string appName) => AppNamePrefix + appName.Trim().ToUpperInvariant();
+    public static string AppKeyOf(string appName) => ConnectionTreeKinds.AppKeyOf(appName);
 
     /// <summary>
     /// 日本語名をアプリ単位で共通にする行なら、そのキー（<see cref="AppIdentifier.AppUnitName"/>）。
