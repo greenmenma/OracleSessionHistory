@@ -21,6 +21,9 @@ public sealed class SmtpMailSender(ILogger<SmtpMailSender> logger) : IMailSender
     /// <summary>フォルダに保存する場合の保存先</summary>
     public static string PickupDirectory => Path.Combine(AppContext.BaseDirectory, "logs", "mail");
 
+    /// <summary>1 通の送信の制限時間</summary>
+    public static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(30);
+
     public async Task SendAsync(MailSettings settings, IReadOnlyList<string> to, MailContent content, CancellationToken ct)
     {
         if (to.Count == 0) throw new ArgumentException("宛先がありません", nameof(to));
@@ -54,7 +57,17 @@ public sealed class SmtpMailSender(ILogger<SmtpMailSender> logger) : IMailSender
             if (!string.IsNullOrWhiteSpace(settings.UserName))
                 client.Credentials = new NetworkCredential(settings.UserName.Trim(), settings.Password ?? "");
         }
-        await client.SendMailAsync(message, ct);
+        // SmtpClient.Timeout は SendMailAsync に効かないため、応答の無いサーバーで通知のループが止まらないよう時間を区切る
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(SendTimeout);
+        try
+        {
+            await client.SendMailAsync(message, cts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"SMTP サーバーが {SendTimeout.TotalSeconds:0} 秒以内に応答しませんでした");
+        }
         logger.LogDebug("通知メールを送信しました：{Subject}（{Count} 件の宛先）", content.Subject, to.Count);
     }
 }

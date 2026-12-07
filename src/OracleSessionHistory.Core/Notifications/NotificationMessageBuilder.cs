@@ -1,4 +1,5 @@
 using System.Text;
+using OracleSessionHistory.Core.Entities;
 
 namespace OracleSessionHistory.Core.Notifications;
 
@@ -44,11 +45,13 @@ public static class NotificationMessageBuilder
         var subject = $"{SubjectPrefix} {items.Count} 件の接続（{from:MM/dd HH:mm}〜{to:MM/dd HH:mm}）";
         var sb = new StringBuilder();
         sb.AppendLine($"通知先に紐付けたアプリから Oracle への接続が {items.Count} 件ありました。");
-        foreach (var item in items.OrderBy(i => i.LogonTime))
+        foreach (var item in items.OrderBy(i => i.LogonTime).Take(NotifyLimits.MaxDigestItems))
         {
             sb.AppendLine().AppendLine(new string('-', 40));
             AppendItem(sb, item, baseUrl);
         }
+        if (items.Count > NotifyLimits.MaxDigestItems)
+            sb.AppendLine().AppendLine($"ほか {items.Count - NotifyLimits.MaxDigestItems} 件（画面の 設定 → 接続の通知 の送信履歴で確認できます）");
         return new(subject, sb.ToString());
     }
 

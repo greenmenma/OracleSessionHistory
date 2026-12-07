@@ -79,4 +79,14 @@ public class NotificationMessageBuilderTests
         Assert.Contains("http://srv/#/sessions?sessionId=1", m.Body);
         Assert.Contains("http://srv/#/sessions?sessionId=2", m.Body);
     }
+
+    [Fact]
+    public void まとめの本文は100件までにする()
+    {
+        var items = Enumerable.Range(1, 150).Select(i => Item(i, logon: new DateTime(2026, 12, 7, 10, 0, 0).AddSeconds(i))).ToList();
+        var m = NotificationMessageBuilder.Digest(items, null);
+        Assert.StartsWith("[Oracle接続通知] 150 件の接続", m.Subject);
+        Assert.Equal(100, m.Body.Split("ログオン:").Length - 1);
+        Assert.Contains("ほか 50 件", m.Body);
+    }
 }

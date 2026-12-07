@@ -494,6 +494,8 @@ export interface NotifyLog {
   sessionId: number
   machine: string | null
   appName: string | null
+  /** 送れないまま 24 時間を過ぎてあきらめた */
+  gaveUp: boolean
 }
 
 export const api = {

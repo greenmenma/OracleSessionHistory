@@ -215,20 +215,119 @@ public sealed class NotificationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task 送信失敗は再試行し5回で打ち切る()
+    public async Task 送信失敗は間隔を伸ばして再試行する()
     {
         Recipient();
         Add();
         _sender.Fail = true;
 
-        for (var i = 0; i < 5; i++) Assert.Equal(1, (await Run(Now.AddMinutes(i))).Failed);
+        Assert.Equal(1, (await Run(Now)).Failed);                  // 1 回目
+        Assert.Equal(1, (await Run(Now.AddMinutes(1))).Failed);    // 1 分後に 2 回目
+        Assert.Equal(0, (await Run(Now.AddMinutes(2))).Failed);    // 次は 2 分後まで待つ
+        Assert.Equal(1, (await Run(Now.AddMinutes(3))).Failed);    // 3 回目
         var log = Assert.Single(Logs());
-        Assert.Equal((5, (DateTime?)null), (log.Attempts, log.SentAt));
+        Assert.Equal((3, (DateTime?)null), (log.Attempts, log.SentAt));
         Assert.Contains("SMTP エラー", log.Error);
 
         _sender.Fail = false;
-        Assert.Equal(new NotificationRunResult(0, 0, 0), await Run(Now.AddMinutes(6)));
+        Assert.Equal(1, (await Run(Now.AddMinutes(7))).Sent);
+    }
+
+    [Fact]
+    public async Task 長く送れなくても24時間までは再試行し過ぎたら打ち切る()
+    {
+        Recipient();
+        Add();
+        _sender.Fail = true;
+        await Run(Now);
+        for (var m = 30; m < 24 * 60; m += 30) await Run(Now.AddMinutes(m));
+        Assert.Null(Assert.Single(Logs()).SentAt);
+
+        // 最後の失敗（23:30）から 30 分後。照合から 24 時間ちょうどまでは送る
+        _sender.Fail = false;
+        Assert.Equal(1, (await Run(Now.AddHours(24))).Sent);
+
+        // 別の接続：24 時間を過ぎたら送らない
+        _sender.Sent.Clear();
+        _sender.Fail = true;
+        Add(firstSeen: Now.AddHours(23).AddMinutes(58), lastSeen: Now.AddHours(23).AddMinutes(59));
+        await Run(Now.AddHours(24));
+        _sender.Fail = false;
+        Assert.Equal(new NotificationRunResult(0, 0, 0), await Run(Now.AddHours(49)));
         Assert.Empty(_sender.Sent);
+    }
+
+    [Fact]
+    public async Task 送信に失敗したらその周期は同じ通知先の残りを送らない()
+    {
+        Recipient();
+        Add();
+        Add();
+        Add();
+        _sender.Fail = true;
+
+        var r = await Run();
+
+        Assert.Equal(new NotificationRunResult(3, 0, 1), r);
+        Assert.Equal(1, _sender.Calls);
+        Assert.Equal([1, 0, 0], Logs().Select(l => l.Attempts));
+    }
+
+    [Fact]
+    public async Task プロセス情報の取得失敗は確定とみなさず10分待つ()
+    {
+        Recipient();
+        Add(firstSeen: Now.AddMinutes(-2), procState: ProcInfoStates.Failed);
+
+        Assert.Equal(0, (await Run()).Matched);
+        Assert.Equal(1, (await Run(Now.AddMinutes(9))).Matched);
+    }
+
+    [Fact]
+    public async Task DBLink利用元のプロセス情報が確定するまで待つ()
+    {
+        // 確定前（w3wp.exe のまま）なら「プール不明」の行に当たってしまう
+        Recipient(keys: ["byapp:rest\nW3WP.EXE", "byapp:W3WP.EXE\nJUCHUWEB"]);
+        var id = Add(machine: "DB01", program: "ORACLE.EXE", app: "ORACLE.EXE", kind: ProcessKinds.DbLinkSuspect,
+            procState: ProcInfoStates.NotApplicable, originMachine: "AP01", originApp: "w3wp.exe", source: "基幹DB");
+        long usageId;
+        using (var db = _factory.CreateDbContext())
+        {
+            var link = new LinkSource { TargetId = _targetId, Name = "基幹DB", ConnectionString = "x" };
+            db.LinkSources.Add(link);
+            db.SaveChanges();
+            var u = new DbLinkUsage
+            {
+                LinkSourceId = link.Id, TargetId = _targetId, DbLinkName = "L", Sid = 1, Serial = 1, LogonTime = Now.AddMinutes(-2),
+                FirstSeenAt = Now.AddMinutes(-2), LastSeenAt = Now, MatchedSessionId = id, Program = "w3wp.exe", AppName = "w3wp.exe",
+                ProcInfoState = ProcInfoStates.Pending,
+            };
+            db.DbLinkUsages.Add(u);
+            db.SaveChanges();
+            usageId = u.Id;
+        }
+
+        Assert.Equal(0, (await Run()).Matched);
+        using (var db = _factory.CreateDbContext())
+        {
+            db.DbLinkUsages.Single(u => u.Id == usageId).ProcInfoState = ProcInfoStates.Resolved;
+            db.Sessions.Single(s => s.Id == id).LinkOriginApp = "IIS: JuchuWeb";
+            db.SaveChanges();
+        }
+
+        Assert.Equal(1, (await Run()).Matched);
+        using var check = _factory.CreateDbContext();
+        var ruleId = Assert.Single(Logs()).RuleId;
+        Assert.Equal("byapp:W3WP.EXE\nJUCHUWEB", check.NotifyRules.Single(r => r.Id == ruleId).NodeKey);
+    }
+
+    [Fact]
+    public async Task 一日以内まで接続していた長いセッションも対象()
+    {
+        Recipient(ruleAt: Now.AddDays(-3));
+        Add(firstSeen: Now.AddDays(-2), lastSeen: Now.AddHours(-1), connected: false);
+
+        Assert.Equal(1, (await Run()).Matched);
     }
 
     [Fact]
@@ -328,9 +427,11 @@ public sealed class NotificationServiceTests : IDisposable
     {
         public List<(IReadOnlyList<string> To, MailContent Content)> Sent { get; } = [];
         public bool Fail { get; set; }
+        public int Calls { get; private set; }
 
         public Task SendAsync(MailSettings settings, IReadOnlyList<string> to, MailContent content, CancellationToken ct)
         {
+            Calls++;
             if (Fail) throw new InvalidOperationException("SMTP エラー");
             Sent.Add((to, content));
             return Task.CompletedTask;

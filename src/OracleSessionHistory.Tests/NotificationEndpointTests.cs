@@ -52,7 +52,7 @@ public sealed class NotificationEndpointTests : IDisposable
     [Fact]
     public void パスワードの変更なしとクリア()
     {
-        var s = new MailSettings { Password = "secret" };
+        var s = new MailSettings { Password = "secret", SmtpHost = "mail.example.local", SmtpPort = 25, UserName = "smtpuser" };
         NotificationEndpoints.ApplyMail(Mail(password: null), s);
         Assert.Equal("secret", s.Password);
         NotificationEndpoints.ApplyMail(Mail(password: ConnectionStringMasker.Mask), s);
@@ -150,10 +150,55 @@ public sealed class NotificationEndpointTests : IDisposable
             new NotifyLog { RecipientId = a, RuleId = 999, SessionId = 999, MatchedAt = Now.AddMinutes(1), Attempts = 2, Error = "x" });
         _db.SaveChanges();
 
-        var logs = await NotificationEndpoints.QueryLogsAsync(_db, default);
+        var logs = await NotificationEndpoints.QueryLogsAsync(_db, Now, default);
 
         Assert.Equal([(999L, (string?)null, (string?)null), (s.Id, "PC01", "a.exe")], logs.Select(l => (l.SessionId, l.RuleLabel, l.AppName)));
         Assert.Equal("A", logs[0].RecipientName);
         Assert.Equal("PC01", logs[1].Machine);
+    }
+
+    [Fact]
+    public void SMTPサーバーかアカウントを変えたら保存済みのパスワードは使わない()
+    {
+        var stored = new MailSettings { Password = "secret", SmtpHost = "mail.example.local", SmtpPort = 25, UserName = "smtpuser" };
+        Assert.Equal("secret", NotificationEndpoints.MailPassword(Mail(password: ConnectionStringMasker.Mask), stored));
+        Assert.Null(NotificationEndpoints.MailPassword(Mail(password: ConnectionStringMasker.Mask, host: "evil.example.com"), stored));
+        Assert.Null(NotificationEndpoints.MailPassword(Mail(password: null, port: 587), stored));
+        Assert.Null(NotificationEndpoints.MailPassword(Mail(password: ConnectionStringMasker.Mask) with { UserName = "other" }, stored));
+        Assert.Equal("new", NotificationEndpoints.MailPassword(Mail(password: "new", host: "evil.example.com"), stored));
+
+        var s = new MailSettings { Password = "secret", SmtpHost = "mail.example.local", SmtpPort = 25, UserName = "smtpuser" };
+        NotificationEndpoints.ApplyMail(Mail(password: ConnectionStringMasker.Mask, host: "other.example.local"), s);
+        Assert.Null(s.Password);
+    }
+
+    [Fact]
+    public async Task 紐付けを外すとその行の未送信の通知は消え送信済みは残る()
+    {
+        var a = AddRecipient("A");
+        await NotificationEndpoints.ReplaceRulesAsync(_db, new NotifyRulesInput("machine:WEB01", "WEB01", [a]), Now, default);
+        var ruleId = _db.NotifyRules.Single().Id;
+        _db.NotifyLogs.AddRange(
+            new NotifyLog { RecipientId = a, RuleId = ruleId, SessionId = 1, MatchedAt = Now, SentAt = Now },
+            new NotifyLog { RecipientId = a, RuleId = ruleId, SessionId = 2, MatchedAt = Now });
+        _db.SaveChanges();
+
+        await NotificationEndpoints.ReplaceRulesAsync(_db, new NotifyRulesInput("machine:WEB01", "WEB01", []), Now, default);
+
+        Assert.Equal([1L], _db.NotifyLogs.AsNoTracking().Select(l => l.SessionId).ToList());
+    }
+
+    [Fact]
+    public async Task 送信履歴は24時間送れなかったものを打ち切りとして返す()
+    {
+        var a = AddRecipient("A");
+        _db.NotifyLogs.AddRange(
+            new NotifyLog { RecipientId = a, SessionId = 1, MatchedAt = Now.AddHours(-25), Attempts = 9, Error = "x" },
+            new NotifyLog { RecipientId = a, SessionId = 2, MatchedAt = Now.AddHours(-1), Attempts = 2, Error = "x" });
+        _db.SaveChanges();
+
+        var logs = await NotificationEndpoints.QueryLogsAsync(_db, Now, default);
+
+        Assert.Equal([(2L, false), (1L, true)], logs.Select(l => (l.SessionId, l.GaveUp)));
     }
 }

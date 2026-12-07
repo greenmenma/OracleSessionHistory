@@ -48,13 +48,23 @@ public sealed class NotificationService(IDbContextFactory<AppDbContext> dbFactor
         var from = now - Window;
         var settledBefore = now - settle;
         var oldestRule = recipients.SelectMany(r => r.Rules).Min(r => r.CreatedAt);
-        // アプリ名（WMI）・DB Link の接続元が確定したもの。確定しないまま settle を過ぎたものはその時点の値で照合する
+        var ids = recipients.Select(r => r.Id).ToList();
+        // 直近に存在を確認したセッション（接続中は毎回の取得で LastSeenAt が新しくなる。LastSeenAt はインデックスあり）のうち、
+        // アプリ名（WMI）・DB Link の接続元（とその利用元のプロセス情報）が確定したもの。
+        // 取得失敗（Failed）は再試行で変わり得るため確定とみなさない。確定しないまま settle を過ぎたものはその時点の値で照合する。
+        // 有効な通知先すべてに記録済みのセッションは読まない
         var candidates = db.Sessions.AsNoTracking().WhereVisible()
-            .Where(s => s.FirstSeenAt >= from || s.IsConnected)
-            .Where(s => s.LastSeenAt >= oldestRule)
-            .Where(s => (s.ProcInfoState != ProcInfoStates.Pending && (s.ProcessKind != ProcessKinds.DbLinkSuspect || s.LinkOriginApp != null))
-                        || s.FirstSeenAt <= settledBefore);
-        var sessions = await candidates.ToListAsync(ct);
+            .Where(s => s.LastSeenAt >= from && s.LastSeenAt >= oldestRule)
+            .Where(s => (s.ProcInfoState != ProcInfoStates.Pending && s.ProcInfoState != ProcInfoStates.Failed
+                         && (s.ProcessKind != ProcessKinds.DbLinkSuspect
+                             || (s.LinkOriginApp != null
+                                 && !db.DbLinkUsages.Any(u => u.MatchedSessionId == s.Id
+                                     && (u.ProcInfoState == ProcInfoStates.Pending || u.ProcInfoState == ProcInfoStates.Failed)))))
+                        || s.FirstSeenAt <= settledBefore)
+            .Where(s => db.NotifyLogs.Count(l => l.SessionId == s.Id && ids.Contains(l.RecipientId)) < ids.Count);
+        var sessions = await candidates
+            .Select(s => new { s.Id, s.LastSeenAt, s.Machine, s.Program, s.AppName, s.LinkOriginSource, s.LinkOriginMachine, s.LinkOriginApp })
+            .ToListAsync(ct);
         if (sessions.Count == 0) return 0;
         var done = (await db.NotifyLogs.AsNoTracking().Where(l => candidates.Any(s => s.Id == l.SessionId))
                 .Select(l => new { l.RecipientId, l.SessionId }).ToListAsync(ct))
@@ -63,7 +73,9 @@ public sealed class NotificationService(IDbContextFactory<AppDbContext> dbFactor
         var added = 0;
         foreach (var s in sessions)
         {
-            var subject = AccessSubject.From(s);
+            var subject = s.LinkOriginApp is not null
+                ? new AccessSubject(s.Machine, s.Program, s.AppName, s.LinkOriginSource, s.LinkOriginMachine, s.LinkOriginApp)
+                : new AccessSubject(s.Machine, s.Program, s.AppName, null, null, null);
             foreach (var r in recipients)
             {
                 if (done.Contains((r.Id, s.Id))) continue;
@@ -89,8 +101,11 @@ public sealed class NotificationService(IDbContextFactory<AppDbContext> dbFactor
             var hourStart = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, now.Kind);
             if (r.Mode == NotifyModes.Hourly && r.LastDigestAt is { } last && last >= hourStart) continue;
 
-            var logs = await db.NotifyLogs.Where(l => l.RecipientId == r.Id && l.SentAt == null && l.Attempts < NotifyLimits.MaxAttempts)
-                .OrderBy(l => l.MatchedAt).ThenBy(l => l.Id).ToListAsync(ct);
+            // 送れないまま GiveUpHours を過ぎたものはあきらめる。失敗したものは間隔を伸ばして送り直す
+            var giveUpBefore = now.AddHours(-NotifyLimits.GiveUpHours);
+            var logs = (await db.NotifyLogs.Where(l => l.RecipientId == r.Id && l.SentAt == null && l.MatchedAt >= giveUpBefore)
+                    .OrderBy(l => l.MatchedAt).ThenBy(l => l.Id).ToListAsync(ct))
+                .Where(l => l.LastAttemptAt is not { } last || now >= last + RetryDelay(l.Attempts)).ToList();
             if (logs.Count == 0) continue;
             var to = ParseEmails(r.Emails);
             if (to.Count == 0)
@@ -100,12 +115,8 @@ public sealed class NotificationService(IDbContextFactory<AppDbContext> dbFactor
             }
 
             var items = await BuildItemsAsync(db, r, logs, ct);
-            // セッションが削除済みの記録は送らない
-            foreach (var orphan in logs.Where(l => !items.ContainsKey(l.Id)))
-            {
-                orphan.Attempts = NotifyLimits.MaxAttempts;
-                orphan.Error = "セッションが削除されています";
-            }
+            // セッションが削除済みの記録は送れないため消す
+            db.NotifyLogs.RemoveRange(logs.Where(l => !items.ContainsKey(l.Id)));
             var sendable = logs.Where(l => items.ContainsKey(l.Id)).ToList();
 
             var batches = new List<(List<NotifyLog> Logs, MailContent Content)>();
@@ -148,6 +159,8 @@ public sealed class NotificationService(IDbContextFactory<AppDbContext> dbFactor
                         l.Error = error;
                     }
                     failed += batch.Count;
+                    // 同じ通知先の残りは次の機会に送る（応答の無いサーバーで 1 通ずつ待たないように）
+                    break;
                 }
             }
             if (r.Mode == NotifyModes.Hourly && anySent)
@@ -157,6 +170,10 @@ public sealed class NotificationService(IDbContextFactory<AppDbContext> dbFactor
         }
         return (sent, failed);
     }
+
+    /// <summary>送信に失敗した通知を次に送るまでの間隔（失敗回数に応じて 1・2・4・8・16・30 分）</summary>
+    internal static TimeSpan RetryDelay(int attempts) =>
+        TimeSpan.FromMinutes(Math.Min(NotifyLimits.MaxRetryMinutes, 1 << Math.Clamp(attempts - 1, 0, 5)));
 
     /// <summary>記録ごとのメールの内容（キーは NotifyLog.Id）</summary>
     private static async Task<Dictionary<long, NotifyItem>> BuildItemsAsync(AppDbContext db, NotifyRecipient r, List<NotifyLog> logs,

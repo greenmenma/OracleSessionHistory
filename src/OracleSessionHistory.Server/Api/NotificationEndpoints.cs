@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using OracleSessionHistory.Core.Data;
 using OracleSessionHistory.Core.Entities;
 using OracleSessionHistory.Core.Notifications;
+using OracleSessionHistory.Server.Support;
 
 namespace OracleSessionHistory.Server.Api;
 
@@ -35,7 +36,7 @@ public sealed record NotifyRulesInput(string? NodeKey, string? Label, IReadOnlyL
 
 public sealed record NotifyLogDto(
     long Id, DateTime MatchedAt, DateTime? SentAt, int Attempts, string? Error, string RecipientName, string? RuleLabel,
-    long SessionId, string? Machine, string? AppName);
+    long SessionId, string? Machine, string? AppName, bool GaveUp = false);
 
 /// <summary>接続の通知（メール）の設定・通知先・紐付け・送信履歴の API</summary>
 public static class NotificationEndpoints
@@ -72,10 +73,10 @@ public static class NotificationEndpoints
                 return Results.Ok(new { ok = false, error = "宛先のメールアドレスを入力してください" });
             if (ValidateMail(input.Settings with { Enabled = true }) is { } err) return Results.ValidationProblem(err);
             var stored = await FindMailAsync(db, ct);
-            var s = new MailSettings { Password = stored?.Password };
+            var s = new MailSettings();
             ApplyMail(input.Settings, s);
-            // 保存済みのパスワードは、保存済みと同じアカウントの場合だけ使う
-            s.Password = ProcessSettingsEndpoints.TestPassword(input.Settings.UserName, input.Settings.Password, stored?.UserName, stored?.Password);
+            // 保存済みのパスワードは、保存済みと同じサーバー・アカウントの場合だけ使う
+            s.Password = MailPassword(input.Settings, stored);
             try
             {
                 var content = new MailContent("[Oracle接続通知] テスト送信",
@@ -119,7 +120,13 @@ public static class NotificationEndpoints
             await db.NotifyRecipients.Where(r => r.Id == id).ExecuteDeleteAsync(ct) > 0 ? Results.NoContent() : Results.NotFound());
 
         g.MapDelete("/notify-recipients/{id:int}/rules/{ruleId:int}", async (int id, int ruleId, AppDbContext db, CancellationToken ct) =>
-            await db.NotifyRules.Where(r => r.Id == ruleId && r.RecipientId == id).ExecuteDeleteAsync(ct) > 0 ? Results.NoContent() : Results.NotFound());
+        {
+            var rule = await db.NotifyRules.SingleOrDefaultAsync(r => r.Id == ruleId && r.RecipientId == id, ct);
+            if (rule is null) return Results.NotFound();
+            await RemoveRulesAsync(db, [rule], ct);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
 
         g.MapGet("/notify-rules", async (string? key, AppDbContext db, CancellationToken ct) =>
             string.IsNullOrEmpty(key) ? Results.Ok(Array.Empty<int>()) : Results.Ok(await RecipientIdsOfAsync(db, key, ct)));
@@ -127,12 +134,15 @@ public static class NotificationEndpoints
         g.MapPut("/notify-rules", async (NotifyRulesInput input, AppDbContext db, CancellationToken ct) =>
             await ReplaceRulesAsync(db, input, DateTime.Now, ct) is { } err ? Results.ValidationProblem(err) : Results.NoContent());
 
-        g.MapGet("/notify-logs", (AppDbContext db, CancellationToken ct) => QueryLogsAsync(db, ct));
+        g.MapGet("/notify-logs", (AppDbContext db, CancellationToken ct) => QueryLogsAsync(db, DateTime.Now, ct));
     }
 
     /// <summary>送信履歴（新しい順に <see cref="LogLimit"/> 件）</summary>
-    internal static Task<List<NotifyLogDto>> QueryLogsAsync(AppDbContext db, CancellationToken ct) =>
-        (from l in db.NotifyLogs.AsNoTracking()
+    internal static Task<List<NotifyLogDto>> QueryLogsAsync(AppDbContext db, DateTime now, CancellationToken ct)
+    {
+        // 送れないまま NotifyLimits.GiveUpHours を過ぎたものは「打ち切り」
+        var giveUpBefore = now.AddHours(-NotifyLimits.GiveUpHours);
+        return (from l in db.NotifyLogs.AsNoTracking()
              join r in db.NotifyRecipients on l.RecipientId equals r.Id
              from rule in db.NotifyRules.Where(x => x.Id == l.RuleId).DefaultIfEmpty()
              from s in db.Sessions.Where(x => x.Id == l.SessionId).DefaultIfEmpty()
@@ -140,8 +150,25 @@ public static class NotificationEndpoints
              select new NotifyLogDto(l.Id, l.MatchedAt, l.SentAt, l.Attempts, l.Error, r.Name, rule != null ? rule.Label : null,
                  l.SessionId,
                  s == null ? null : s.LinkOriginApp != null ? s.LinkOriginMachine : s.Machine,
-                 s == null ? null : s.LinkOriginApp ?? s.AppName))
+                 s == null ? null : s.LinkOriginApp ?? s.AppName,
+                 l.SentAt == null && l.MatchedAt < giveUpBefore))
         .Take(LogLimit).ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// 使うパスワード：入力があればその値（空文字は消去）。null・マスクは保存済みの値だが、SMTP サーバー・ポート・アカウントが
+    /// 保存済みと同じ場合だけ使う（サーバーを書き換えて、保存済みのパスワードを別のサーバーに送らせないように）
+    /// </summary>
+    internal static string? MailPassword(MailSettingsInput i, MailSettings? stored) => i.Password switch
+    {
+        null or ConnectionStringMasker.Mask => stored is not null && SameText(i.SmtpHost, stored.SmtpHost) && i.SmtpPort == stored.SmtpPort
+                                               && SameText(i.UserName, stored.UserName) ? stored.Password : null,
+        "" => null,
+        _ => i.Password,
+    };
+
+    private static bool SameText(string? a, string? b) =>
+        string.Equals(Blank(a), Blank(b), StringComparison.OrdinalIgnoreCase);
 
     internal static Dictionary<string, string[]>? ValidateMail(MailSettingsInput i)
     {
@@ -165,13 +192,14 @@ public static class NotificationEndpoints
 
     internal static void ApplyMail(MailSettingsInput i, MailSettings s)
     {
+        // 保存済みの値と比べるため、他の項目を書き換える前に決める
+        s.Password = MailPassword(i, s);
         s.Enabled = i.Enabled;
         s.DeliveryMethod = i.DeliveryMethod;
         s.SmtpHost = Blank(i.SmtpHost);
         s.SmtpPort = i.SmtpPort;
         s.UseSsl = i.UseSsl;
         s.UserName = Blank(i.UserName);
-        s.Password = ProcessSettingsEndpoints.MergePassword(i.Password, s.Password);
         s.From = Blank(i.From);
         s.BaseUrl = Blank(i.BaseUrl);
     }
@@ -211,12 +239,21 @@ public static class NotificationEndpoints
         if (label.Length > NotifyLimits.LabelLength) label = label[..NotifyLimits.LabelLength];
 
         var existing = await db.NotifyRules.Where(r => r.NodeKey == key).ToListAsync(ct);
-        db.NotifyRules.RemoveRange(existing.Where(r => !ids.Contains(r.RecipientId)));
+        await RemoveRulesAsync(db, existing.Where(r => !ids.Contains(r.RecipientId)).ToList(), ct);
         foreach (var r in existing.Where(r => ids.Contains(r.RecipientId))) r.Label = label;
         foreach (var id in ids.Where(id => existing.All(r => r.RecipientId != id)))
             db.NotifyRules.Add(new NotifyRule { RecipientId = id, NodeKey = key!, Label = label, CreatedAt = now });
         await db.SaveChangesAsync(ct);
         return null;
+    }
+
+    /// <summary>紐付けを外す。その紐付けで照合した未送信の通知も消す（外した後に届かないように。送信済みの記録は残す）</summary>
+    private static async Task RemoveRulesAsync(AppDbContext db, IReadOnlyList<NotifyRule> rules, CancellationToken ct)
+    {
+        if (rules.Count == 0) return;
+        var ruleIds = rules.Select(r => (int?)r.Id).ToList();
+        await db.NotifyLogs.Where(l => l.SentAt == null && ruleIds.Contains(l.RuleId)).ExecuteDeleteAsync(ct);
+        db.NotifyRules.RemoveRange(rules);
     }
 
     internal static Task<List<int>> RecipientIdsOfAsync(AppDbContext db, string key, CancellationToken ct) =>

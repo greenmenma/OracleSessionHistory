@@ -324,9 +324,9 @@ function NotifyLogTable({ logs, error }: { logs?: NotifyLog[]; error?: string })
               <td className="nowrap">
                 {l.sentAt ? (
                   <span className="badge green">送信済み {fmtDateTime(l.sentAt)}</span>
-                ) : l.attempts >= 5 ? (
+                ) : l.gaveUp ? (
                   <span className="badge red" title={l.error ?? ''}>
-                    失敗（{l.attempts} 回）
+                    失敗（{l.attempts} 回。打ち切り）
                   </span>
                 ) : l.attempts > 0 ? (
                   <span className="badge amber" title={l.error ?? ''}>

@@ -122,8 +122,14 @@ public static class NotifyLimits
     public const int EmailsLength = 2600;
     public const int ErrorLength = 1000;
 
-    /// <summary>送信を試みる回数の上限</summary>
-    public const int MaxAttempts = 5;
+    /// <summary>送れないまま、照合からこの時間を過ぎた通知はあきらめる（SMTP の長い停止でも失わないように時間で区切る）</summary>
+    public const int GiveUpHours = 24;
+
+    /// <summary>送信に失敗した通知を送り直す間隔の上限（分）。1・2・4・8・16・30 分と伸ばす</summary>
+    public const int MaxRetryMinutes = 30;
+
+    /// <summary>まとめのメールに載せる接続の数（超えた分は件数だけ書く。メールのサイズ制限で送れなくならないように）</summary>
+    public const int MaxDigestItems = 100;
 
     /// <summary>1 周期で 1 通知先に個別に送る数（超えた分は 1 通にまとめる）</summary>
     public const int MaxEachPerRun = 20;
