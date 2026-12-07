@@ -227,9 +227,16 @@ public sealed class ApiQueryTests : IDisposable
         AddSql("APP01", "w3wp.exe", "IIS: Pool1", t.AddHours(3)); // SQL を取得していないセッションは除く
         AddSql("APP01", "w3wp.exe", "IIS: Pool2", t.AddHours(1), sql: "select * from U");
         AddSql("APP01", "販売管理.exe", "販売管理.exe", t);
+        // 別の行の最後の時刻と同じ時刻に確認した古いセッションがあっても、その行の最後のセッションの SQL を出す
+        AddSql("APP01", "w3wp.exe", "IIS: Pool3", t, sql: "select 3 from dual");
+        // 同じ時刻に確認したセッションは後から記録したもの
+        AddSql("APP01", "w3wp.exe", "IIS: Pool4", t, sql: "select 4a from dual");
+        AddSql("APP01", "w3wp.exe", "IIS: Pool4", t, sql: "select 4b from dual");
 
         var (nodes, _) = await ReportEndpoints.QueryConnectionTreeAsync(_db, null, null, Today, default);
 
+        Assert.Equal("select 3 from dual", Find(nodes, "APP01", "w3wp.exe", "Pool3").LastSql);
+        Assert.Equal("select 4b from dual", Find(nodes, "APP01", "w3wp.exe", "Pool4").LastSql);
         var pool1 = Find(nodes, "APP01", "w3wp.exe", "Pool1");
         Assert.Equal("update T set x = 1", pool1.LastSql);
         Assert.Equal(t.AddHours(2).AddMinutes(1), pool1.LastSqlAt);
@@ -558,6 +565,16 @@ public class ApiQuerySqlServerTests
             AppDbProviders.SqlServer, "Server=localhost;Database=x;Integrated Security=true;TrustServerCertificate=true").Options);
         var sql = ReportEndpoints.ConnectionCountsQuery(db, null, null, new DateTime(2026, 11, 5)).ToQueryString();
         Assert.Contains("GROUP BY", sql);
+        // グループごとに履歴を読み直す相関サブクエリを作らない（履歴が多いと非常に遅くなる）
+        Assert.DoesNotContain("TOP(1)", sql);
+        foreach (var origin in new[] { false, true })
+        {
+            var times = ReportEndpoints.LastSqlTimesQuery(db, null, "WEB", new DateTime(2026, 11, 5), origin).ToQueryString();
+            Assert.Contains("GROUP BY", times);
+            Assert.DoesNotContain("TOP(1)", times);
+            var rows = ReportEndpoints.LastSqlRowsQuery(db.Sessions, [new DateTime(2026, 11, 5, 9, 0, 0)], origin).ToQueryString();
+            Assert.Contains("[LastSeenAt]", rows);
+        }
         var days = ReportEndpoints.MachineDaysQuery(db, null, "WEB", new DateTime(2026, 11, 5)).ToQueryString();
         Assert.Contains("GROUP BY", days);
         var via = SessionEndpoints.Filter(db.Sessions,

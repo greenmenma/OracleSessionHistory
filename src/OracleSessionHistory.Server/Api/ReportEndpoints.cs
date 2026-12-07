@@ -199,7 +199,7 @@ public static class ReportEndpoints
     {
         var b = Buckets.Create(today);
         var targetNames = await db.Targets.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name, ct);
-        var raws = (await ConnectionCountsQuery(db, targetId, q, today).ToListAsync(ct))
+        var raws = (await QueryConnectionCountsAsync(db, targetId, q, today, ct))
             .Select(r => r with { TargetName = targetNames.GetValueOrDefault(r.TargetId) ?? $"#{r.TargetId}" }).ToList();
         var historyDays = await MachineDaysQuery(db, targetId, q, today).ToListAsync(ct);
 
@@ -222,15 +222,18 @@ public static class ReportEndpoints
 
         var nodes = new List<ConnectionCountNode>();
         // 端末名は大文字小文字を区別せずにまとめる（監査証跡の USERHOST と突き合わせるため）
-        var keys = raws.Select(r => MachineKey(r.Machine))
-            .Concat(historyDays.Select(h => MachineKey(h.Machine)))
-            .Concat(auditDays.Select(a => MachineKey(a.Machine)))
+        var rawsByMachine = raws.ToLookup(r => MachineKey(r.Machine));
+        var historyByMachine = historyDays.ToLookup(h => MachineKey(h.Machine));
+        var auditsByMachine = auditDays.ToLookup(a => MachineKey(a.Machine));
+        var keys = rawsByMachine.Select(g => g.Key)
+            .Concat(historyByMachine.Select(g => g.Key))
+            .Concat(auditsByMachine.Select(g => g.Key))
             .Distinct();
         foreach (var key in keys)
         {
-            var rows = raws.Where(r => MachineKey(r.Machine) == key).ToList();
-            var history = historyDays.Where(h => MachineKey(h.Machine) == key).ToList();
-            var audits = auditDays.Where(a => MachineKey(a.Machine) == key).ToList();
+            var rows = rawsByMachine[key].ToList();
+            var history = historyByMachine[key].ToList();
+            var audits = auditsByMachine[key].ToList();
             var machine = rows.Select(r => r.Machine).FirstOrDefault(m => !string.IsNullOrEmpty(m))
                           ?? history.Select(h => h.Machine).FirstOrDefault(m => !string.IsNullOrEmpty(m))
                           ?? audits.Select(a => a.Machine).FirstOrDefault(m => !string.IsNullOrEmpty(m));
@@ -545,25 +548,142 @@ public static class ReportEndpoints
         return sessions;
     }
 
-    /// <summary>接続アプリ表の集計の SQL（端末 × PROGRAM × アプリ × DB Link の接続元）。木構造はメモリ上で組み立てる</summary>
+    /// <summary>集計の単位（<see cref="ConnectionCountsQuery"/> の GROUP BY の列）</summary>
+    internal class CountGroupKey
+    {
+        public string? Machine { get; init; }
+        public string? Program { get; init; }
+        public string AppName { get; init; } = "";
+        public string? LinkSource { get; init; }
+        public string? OriginMachine { get; init; }
+        public string? LinkOriginApp { get; init; }
+        public string? Owner { get; init; }
+        public int TargetId { get; init; }
+        public string? Route { get; init; }
+    }
+
+    /// <summary>
+    /// 集計の単位のキー（メモリ上で <see cref="ConnectionCountRaw"/> と最後の SQL を突き合わせる）。
+    /// SQL Server は照合順序により大文字小文字・末尾の空白を区別せずにまとめるため、比較は <see cref="GroupKeyComparer"/> で行う
+    /// </summary>
+    private static string KeyOf(string? machine, string? program, string appName, string? linkSource, string? originMachine,
+        string? originApp, string? owner, int targetId, string? route) =>
+        string.Join('\u001f', new[] { machine, program, appName, linkSource, originMachine, originApp, owner, targetId.ToString(), route }
+            .Select(v => v is null ? "\u0000" : v.TrimEnd(' ')));
+
+    private static StringComparer GroupKeyComparer => StringComparer.OrdinalIgnoreCase;
+
+    private static string KeyOf(CountGroupKey k) =>
+        KeyOf(k.Machine, k.Program, k.AppName, k.LinkSource, k.OriginMachine, k.LinkOriginApp, k.Owner, k.TargetId, k.Route);
+
+    private static string KeyOf(ConnectionCountRaw r) =>
+        KeyOf(r.Machine, r.Program, r.AppName, r.LinkSource, r.OriginMachine, r.OriginApp, r.Owner, r.TargetId, r.Route);
+
+    /// <summary>集計の単位（DB Link 経由は接続元・接続元の実行ユーザ・経路で分ける）</summary>
+    private static IQueryable<IGrouping<CountGroupKey, TrackedSession>> GroupForCount(IQueryable<TrackedSession> sessions) =>
+        sessions.GroupBy(s => new CountGroupKey
+        {
+            Machine = s.Machine,
+            Program = s.Program,
+            AppName = s.AppName,
+            LinkSource = s.LinkOriginApp != null ? s.LinkOriginSource : null,
+            OriginMachine = s.LinkOriginApp != null ? s.LinkOriginMachine : null,
+            LinkOriginApp = s.LinkOriginApp,
+            // 実行ユーザ。DB Link 経由は接続元の実行ユーザ（DB サーバー側の OSUSER ではない）
+            Owner = s.LinkOriginApp != null ? s.LinkOriginUser : s.ProcOwner ?? s.OsUser,
+            // アプリからの経路（監視対象・DB Link 経由の途中の段）
+            TargetId = s.TargetId,
+            Route = s.LinkOriginApp != null ? s.LinkOriginRoute : null,
+        });
+
+    /// <summary>
+    /// 接続アプリ表の集計（端末 × PROGRAM × アプリ × DB Link の接続元）に、グループごとの最後の SQL を付ける。
+    /// 最後の SQL を集計の SQL に相関サブクエリで入れると、グループごとに履歴を読み直して非常に遅くなる
+    /// （NULL を許すキーの比較になり索引・ハッシュ結合が使えない）ため、<see cref="LastSqlCandidatesAsync"/> で別に取得して
+    /// メモリ上で突き合わせる
+    /// </summary>
+    internal static async Task<List<ConnectionCountRaw>> QueryConnectionCountsAsync(
+        AppDbContext db, int? targetId, string? q, DateTime today, CancellationToken ct)
+    {
+        var raws = await ConnectionCountsQuery(db, targetId, q, today).ToListAsync(ct);
+        var lastSql = LatestByKey(await LastSqlCandidatesAsync(db, targetId, q, today, origin: false, ct));
+        var originSql = LatestByKey(await LastSqlCandidatesAsync(db, targetId, q, today, origin: true, ct));
+        return raws.Select(r => r with
+        {
+            LastSql = lastSql.GetValueOrDefault(KeyOf(r)),
+            OriginSql = r.Linked ? originSql.GetValueOrDefault(KeyOf(r)) : null,
+        }).ToList();
+    }
+
+    /// <summary>キーごとの最後の SQL：最後に確認したセッション（同時刻は Id の大きいもの）。大文字小文字だけ違うキーはまとめる</summary>
+    private static Dictionary<string, string?> LatestByKey(IEnumerable<GroupSql> rows) =>
+        rows.GroupBy(KeyOf, GroupKeyComparer)
+            .ToDictionary(g => g.Key, g => g.MaxBy(x => (x.LastSeenAt, x.Id))!.Sql, GroupKeyComparer);
+
+    /// <summary>最後の SQL の候補（1 セッション分。キーは <see cref="CountGroupKey"/> と同じ列）</summary>
+    internal sealed class GroupSql : CountGroupKey
+    {
+        public long Id { get; init; }
+        public DateTime LastSeenAt { get; init; }
+        public string? Sql { get; init; }
+    }
+
+    /// <summary>1 回の IN に渡す時刻の数（SQL Server のパラメーター数の上限 2100 より十分少なく）</summary>
+    private const int InChunkSize = 500;
+
+    /// <summary>
+    /// 最後の SQL の候補。集計の単位ごとに「SQL を取得したセッションを最後に確認した時刻」の最大値を集計で求め、
+    /// 最後に確認した時刻がそのいずれかと同じセッションだけを取り出す（各単位の最後のセッションは必ず含まれる）。
+    /// <paramref name="origin"/> が true は DB Link 経由の接続元のアプリが実行した SQL
+    /// </summary>
+    internal static async Task<List<GroupSql>> LastSqlCandidatesAsync(
+        AppDbContext db, int? targetId, string? q, DateTime today, bool origin, CancellationToken ct)
+    {
+        var sessions = LastSqlSessions(db, targetId, q, today, origin);
+        var times = await LastSqlTimesQuery(db, targetId, q, today, origin).ToListAsync(ct);
+        var list = new List<GroupSql>();
+        foreach (var chunk in times.Chunk(InChunkSize))
+            list.AddRange(await LastSqlRowsQuery(sessions, chunk, origin).ToListAsync(ct));
+        return list;
+    }
+
+    private static IQueryable<TrackedSession> LastSqlSessions(AppDbContext db, int? targetId, string? q, DateTime today, bool origin)
+    {
+        var sessions = CountTarget(db, targetId, q, today);
+        return origin
+            ? sessions.Where(s => s.LinkOriginApp != null && s.LinkOriginSql != null)
+            : sessions.Where(s => s.LastSqlText != null);
+    }
+
+    /// <summary>集計の単位ごとの、SQL を取得したセッションを最後に確認した時刻（重複を除く）</summary>
+    internal static IQueryable<DateTime> LastSqlTimesQuery(AppDbContext db, int? targetId, string? q, DateTime today, bool origin) =>
+        GroupForCount(LastSqlSessions(db, targetId, q, today, origin)).Select(g => g.Max(s => s.LastSeenAt)).Distinct();
+
+    /// <summary>最後に確認した時刻が <paramref name="times"/> のいずれかのセッションの SQL とキー</summary>
+    internal static IQueryable<GroupSql> LastSqlRowsQuery(IQueryable<TrackedSession> sessions, IReadOnlyCollection<DateTime> times, bool origin) =>
+        sessions.Where(s => times.Contains(s.LastSeenAt))
+            .Select(s => new GroupSql
+            {
+                // 集計（GroupForCount）と同じ列
+                Machine = s.Machine,
+                Program = s.Program,
+                AppName = s.AppName,
+                LinkSource = s.LinkOriginApp != null ? s.LinkOriginSource : null,
+                OriginMachine = s.LinkOriginApp != null ? s.LinkOriginMachine : null,
+                LinkOriginApp = s.LinkOriginApp,
+                Owner = s.LinkOriginApp != null ? s.LinkOriginUser : s.ProcOwner ?? s.OsUser,
+                TargetId = s.TargetId,
+                Route = s.LinkOriginApp != null ? s.LinkOriginRoute : null,
+                Id = s.Id,
+                LastSeenAt = s.LastSeenAt,
+                Sql = origin ? s.LinkOriginSql : s.LastSqlText,
+            });
+
+    /// <summary>接続アプリ表の集計の SQL（端末 × PROGRAM × アプリ × DB Link の接続元。最後の SQL の本文は含まない）。木構造はメモリ上で組み立てる</summary>
     internal static IQueryable<ConnectionCountRaw> ConnectionCountsQuery(AppDbContext db, int? targetId, string? q, DateTime today)
     {
         var b = Buckets.Create(today);
-        return CountTarget(db, targetId, q, today)
-            .GroupBy(s => new
-            {
-                s.Machine,
-                s.Program,
-                s.AppName,
-                LinkSource = s.LinkOriginApp != null ? s.LinkOriginSource : null,
-                OriginMachine = s.LinkOriginApp != null ? s.LinkOriginMachine : null,
-                s.LinkOriginApp,
-                // 実行ユーザ。DB Link 経由は接続元の実行ユーザ（DB サーバー側の OSUSER ではない）
-                Owner = s.LinkOriginApp != null ? s.LinkOriginUser : s.ProcOwner ?? s.OsUser,
-                // アプリからの経路（監視対象・DB Link 経由の途中の段）
-                s.TargetId,
-                Route = s.LinkOriginApp != null ? s.LinkOriginRoute : null,
-            })
+        return GroupForCount(CountTarget(db, targetId, q, today))
             .Select(gr => new ConnectionCountRaw(
                 gr.Key.Machine, gr.Key.Program, gr.Key.AppName, gr.Key.LinkSource, gr.Key.OriginMachine, gr.Key.LinkOriginApp,
                 // 補足は代表値（同じアプリでも補足が複数ある場合は 1 つだけ表示する）
@@ -578,14 +698,10 @@ public static class ReportEndpoints
                 gr.Sum(s => s.LogonTime >= b.D6 && s.LogonTime < b.D5 ? 1 : 0),
                 gr.Sum(s => s.LogonTime >= b.Month1Start ? 1 : 0),
                 gr.Sum(s => s.LogonTime >= b.Month2Start && s.LogonTime < b.Month1Start ? 1 : 0),
-                // 最後に実行された SQL：グループ内で最後に確認したセッション（SQL を取得したもの）の SQL
-                gr.Where(s => s.LastSqlText != null).OrderByDescending(s => s.LastSeenAt).ThenByDescending(s => s.Id)
-                    .Select(s => s.LastSqlText).FirstOrDefault(),
-                gr.Where(s => s.LastSqlText != null).Max(s => (DateTime?)s.LastSeenAt),
-                gr.Key.TargetId, gr.Key.Route,
-                // DB Link 経由：接続元のアプリが実行した SQL
-                gr.Where(s => s.LinkOriginSql != null).OrderByDescending(s => s.LastSeenAt).ThenByDescending(s => s.Id)
-                    .Select(s => s.LinkOriginSql).FirstOrDefault()));
+                // 最後に実行された SQL の本文は QueryConnectionCountsAsync で付ける
+                null,
+                gr.Max(s => s.LastSqlText != null ? (DateTime?)s.LastSeenAt : null),
+                gr.Key.TargetId, gr.Key.Route));
     }
 
     /// <summary>端末の行の件数（監視対象 × 端末 × 日。DB Link 経由も DB サーバーの端末として数える）</summary>
