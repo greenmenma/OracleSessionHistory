@@ -23,6 +23,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<NotifyRecipient> NotifyRecipients => Set<NotifyRecipient>();
     public DbSet<NotifyRule> NotifyRules => Set<NotifyRule>();
     public DbSet<NotifyLog> NotifyLogs => Set<NotifyLog>();
+    public DbSet<AppLog> AppLogs => Set<AppLog>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -141,6 +142,17 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Error).HasMaxLength(NotifyLimits.ErrorLength);
             // セッション・紐付けへの外部キーは張らない（連鎖経路の衝突を避ける。セッション削除は AppDbMaintenance）
             e.HasOne<NotifyRecipient>().WithMany().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<AppLog>(e =>
+        {
+            e.HasIndex(x => x.LoggedAt);
+            e.HasIndex(x => new { x.Application, x.LoggedAt });
+            e.Property(x => x.Application).HasMaxLength(AppLogLimits.ApplicationLength);
+            e.Property(x => x.Level).HasMaxLength(AppLogLimits.LevelLength);
+            e.Property(x => x.Category).HasMaxLength(AppLogLimits.CategoryLength);
+            e.Property(x => x.MachineName).HasMaxLength(AppLogLimits.MachineNameLength);
+            e.Property(x => x.Message).HasMaxLength(AppLogLimits.MessageLength);
         });
 
         b.Entity<LinkSource>(e =>

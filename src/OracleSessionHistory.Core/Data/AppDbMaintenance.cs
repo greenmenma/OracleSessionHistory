@@ -25,6 +25,10 @@ public static class AppDbMaintenance
         return usages + sessions;
     }
 
+    /// <summary>保持期間を過ぎたログ（AppLogs）を削除し、削除件数を返す</summary>
+    public static Task<int> DeleteExpiredLogsAsync(AppDbContext db, DateTime cutoff, CancellationToken ct) =>
+        db.AppLogs.Where(l => l.LoggedAt < cutoff).ExecuteDeleteAsync(ct);
+
     /// <summary>監視対象とその履歴・DB Link 接続元をまとめて削除する。対象が無ければ false</summary>
     public static async Task<bool> DeleteTargetAsync(AppDbContext db, int targetId, CancellationToken ct)
     {

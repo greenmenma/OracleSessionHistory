@@ -146,6 +146,22 @@ public sealed class AppDatabaseTests
         }
 
         [Fact]
+        public async Task 期限切れのログだけ削除する()
+        {
+            var now = DateTime.Now;
+            await using var db = new AppDbContext(_options);
+            db.AppLogs.AddRange(
+                new AppLog { LoggedAt = now.AddDays(-40), Application = "A", Level = "Error", Category = "C", Message = "古い", MachineName = "M" },
+                new AppLog { LoggedAt = now.AddDays(-10), Application = "A", Level = "Warning", Category = "C", Message = "新しい", MachineName = "M" });
+            await db.SaveChangesAsync();
+
+            var deleted = await AppDbMaintenance.DeleteExpiredLogsAsync(db, now.AddDays(-31), default);
+
+            Assert.Equal(1, deleted);
+            Assert.Equal("新しい", (await db.AppLogs.SingleAsync()).Message);
+        }
+
+        [Fact]
         public async Task 保持期間切れのセッションは参照されていても削除できる()
         {
             var now = DateTime.Now;
