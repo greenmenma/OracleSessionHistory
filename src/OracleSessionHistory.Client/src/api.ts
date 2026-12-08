@@ -108,6 +108,24 @@ export interface Paged<T> {
   pageSize: number
 }
 
+/** Batch・Server のログ（Warning 以上。履歴 DB の AppLogs） */
+export interface AppLog {
+  id: number
+  loggedAt: string
+  application: string
+  level: string
+  category: string
+  message: string
+  exception: string | null
+  machineName: string
+}
+
+/** ログの検索結果と、絞り込みに使うアプリの一覧 */
+export interface LogPage {
+  result: Paged<AppLog>
+  applications: string[]
+}
+
 export interface TrackedSession {
   id: number
   targetId: number
@@ -564,5 +582,7 @@ export const api = {
   /** 接続アプリ表の行の紐付けを、指定した通知先だけにする */
   saveNotifyRules: (nodeKey: string, label: string, recipientIds: number[]) =>
     request<void>('PUT', 'api/notify-rules', { nodeKey, label, recipientIds }),
+  logs: (params: { app?: string; level?: string; from?: string; to?: string; q?: string; page?: number }) =>
+    request<LogPage>('GET', `api/logs${qs(params)}`),
   notifyLogs: () => request<NotifyLog[]>('GET', 'api/notify-logs'),
 }

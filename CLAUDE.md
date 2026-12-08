@@ -8,7 +8,7 @@ Oracle の接続履歴（gv$session）を収集・閲覧するシステム。
 |---|---|
 | `src/OracleSessionHistory.Batch` | Worker Service。監視対象ごとに数秒間隔でセッションを取得し、履歴 DB に保存する |
 | `src/OracleSessionHistory.Server` | ASP.NET Core Minimal API。画面用の API と Client の配信 |
-| `src/OracleSessionHistory.Client` | React + TypeScript（Vite）。サマリー（下に接続アプリ表）・セッション履歴（DB Link 利用元も同じ一覧に表示）・設定。sln には `.esproj` で含める（`dotnet build` では npm を実行しない）。ビルド結果は `dist` に出力し、Server の `dotnet publish` 時に発行先の `wwwroot` へ配置する |
+| `src/OracleSessionHistory.Client` | React + TypeScript（Vite）。サマリー（下に接続アプリ表）・セッション履歴（DB Link 利用元も同じ一覧に表示）・設定・ログ（Batch・Server の Warning 以上）。sln には `.esproj` で含める（`dotnet build` では npm を実行しない）。ビルド結果は `dist` に出力し、Server の `dotnet publish` 時に発行先の `wwwroot` へ配置する |
 | `src/OracleSessionHistory.Core` | Batch/Server 共通。エンティティ、DbContext、Oracle 取得、追跡ロジック、接続元プロセス情報（`Processes/`） |
 | `src/OracleSessionHistory.Migrations.Sqlite` / `.SqlServer` | 履歴 DB の EF Core マイグレーション（プロバイダーごと） |
 | `src/OracleSessionHistory.ServiceDefaults` | Aspire 共通設定（OpenTelemetry・ヘルスチェック） |
@@ -48,7 +48,7 @@ cd src/OracleSessionHistory.Client && npm run typecheck && npm run build
 - 監視対象の種類を増やすときは `ISessionSource`（と必要なら `IDbLinkInspector`）を実装し、`CoreServiceCollectionExtensions` に登録する。`SourceProviders` に定数を追加する。
 - API は接続文字列・プロセス情報取得アカウントのパスワードを返さない（`ConnectionStringMasker`、`ProcessSettingsDto.HasPassword`）。エンティティをそのまま返す場合は `MonitorTarget` / `LinkSource` を含めないこと。
 - 監視対象の設定を変更したら `UpdatedAt` を更新する（Batch はこの値で再起動を判断する）。
-- エラーは `ILogger` で Warning 以上を出す（ファイル `logs/` に残る。ServiceDefaults の `AddFileLogging`）。例外を握りつぶす場合も必ずログに残す。
+- エラーは `ILogger` で Warning 以上を出す（ファイル `logs/` に残る。ServiceDefaults の `AddFileLogging`。履歴 DB の `AppLogs` にも保存して画面の「ログ」で見られる。Core の `Logging/`（`AddDbLogging`）。EF Core と `DbLogWriter` のログは DB に保存しない）。例外を握りつぶす場合も必ずログに残す。
 - 日時はアプリ・DB ともにローカル時刻（`DateTime.Now`）で扱う。Oracle の `logon_time` は DB サーバーの時刻。
 - Windows でもデバッグできること。パスは `Path.Combine` を使い、OS 依存のコマンドを npm scripts に書かない。
 - 依存パッケージを追加する場合は脆弱性（`dotnet list package --vulnerable` / `npm audit`）を確認する。
