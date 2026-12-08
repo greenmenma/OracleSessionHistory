@@ -243,7 +243,7 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             if (r.SqlText is not null) return r with { PlsqlEntry = entry, PlsqlCurrent = current };
             // 実行中の SQL、無ければ直前の SQL のうち、DB Link と関係するもの
             var picked = DbLinkRelevance.PickSql(
-                new[] { r.SqlId, r.PrevSqlId }.OfType<string>().Select(id => texts.TryGetValue(id, out var t) ? (id, t.Text, t.Schema) : (id, (string?)null, (string?)null)),
+                new[] { r.SqlId, r.PrevSqlId }.OfType<string>().Select(id => texts.TryGetValue(id, out var t) ? ((string?)id, (string?)t.Text, t.Schema) : ((string?)id, (string?)null, (string?)null)),
                 r.Username, context.LinkShortNames, context.SynonymNames, [entry, current]);
             return r with { PlsqlEntry = entry, PlsqlCurrent = current, SqlId = picked?.Id, SqlText = picked?.Text };
         }).ToList();
@@ -406,6 +406,8 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             ok = false;
         }
         var result = new DictionaryCache(now + DictionaryCacheDuration, synonyms, links);
+        // 接続文字列が変わった（パスワード変更等）古いキーが残らないよう、期限切れを掃除する
+        foreach (var k in _dictionaries.Where(x => x.Value.Expires <= now).Select(x => x.Key).ToList()) _dictionaries.TryRemove(k, out _);
         // 読めなかった場合は次の取得で読み直す
         if (ok) _dictionaries[connectionString] = result;
         return result;

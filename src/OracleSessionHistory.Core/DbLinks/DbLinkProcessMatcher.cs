@@ -6,7 +6,9 @@ namespace OracleSessionHistory.Core.DbLinks;
 /// <summary>監視対象側の DB Link の可能性があるセッション（接続元 DB のサーバープロセスがクライアントに見える）</summary>
 /// <param name="ClientProcess">gv$session.process（接続元のサーバープロセスの SPID。Windows は pid:tid）</param>
 /// <param name="Machine">gv$session.machine（接続元 DB サーバー）</param>
-public sealed record DbLinkSuspect(long SessionId, string? ClientProcess, string? Machine);
+/// <param name="Active">最後に取得した時に処理中（gv$session.status = ACTIVE）だったか。待機中なら、接続元のセッションが
+/// その時に実行している関数・SQL は DB Link と無関係（DB Link のセッションは文の実行後もつながったまま）</param>
+public sealed record DbLinkSuspect(long SessionId, string? ClientProcess, string? Machine, bool Active = false);
 
 /// <summary>
 /// DB Link の「プロセス一致」を判定する（純粋関数）。

@@ -216,6 +216,36 @@ public sealed class AppDatabaseTests
         }
 
         [Fact]
+        public async Task 経路の関数は同じ利用元の行の組で使う()
+        {
+            var now = DateTime.Now;
+            var (_, _, sessionId, usageId) = Seed(sessionLastSeen: now, usageLastSeen: now);
+            await using (var db = new AppDbContext(_options))
+            {
+                var first = await db.DbLinkUsages.SingleAsync(u => u.Id == usageId);
+                // 新しいプロセス一致の行は（A, なし）、古い SQL 一致の行は（B, C）。A → C という呼び出しは実在しない
+                first.PlsqlEntry = "ZAIKO.PKG_A.RUN";
+                first.PlsqlCurrent = null;
+                db.DbLinkUsages.Add(new DbLinkUsage
+                {
+                    LinkSourceId = first.LinkSourceId, TargetId = first.TargetId, DbLinkName = "PUBLIC.TO_A", MatchType = "SQL",
+                    InstId = first.InstId, Sid = first.Sid, Serial = first.Serial, LogonTime = first.LogonTime,
+                    FirstSeenAt = now.AddMinutes(-10), LastSeenAt = now.AddMinutes(-5), MatchedSessionId = sessionId,
+                    PlsqlEntry = "ZAIKO.PKG_B.RUN", PlsqlCurrent = "ZAIKO.F_C",
+                });
+                await db.SaveChangesAsync();
+            }
+
+            await using (var db = new AppDbContext(_options))
+            {
+                await LinkOriginSync.RefreshAsync(db, [sessionId], default);
+                var route = (await db.Sessions.SingleAsync(x => x.Id == sessionId)).LinkOriginRoute;
+                Assert.Contains("PKG_A", route);
+                Assert.DoesNotContain("F_C", route);
+            }
+        }
+
+        [Fact]
         public async Task 期限切れのログだけ削除する()
         {
             var now = DateTime.Now;

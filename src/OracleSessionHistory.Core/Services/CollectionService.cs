@@ -128,7 +128,7 @@ public sealed class CollectionService(
         // 監視対象側の DB Link 疑いセッション（process は接続元の spid、MACHINE は接続元 DB サーバー）
         var suspects = await db.Sessions
             .Where(s => s.TargetId == targetId && s.IsConnected && s.ProcessKind == ProcessKinds.DbLinkSuspect)
-            .Select(s => new DbLinkSuspect(s.Id, s.ClientProcess, s.Machine))
+            .Select(s => new DbLinkSuspect(s.Id, s.ClientProcess, s.Machine, s.Status == "ACTIVE"))
             .ToListAsync(ct);
         var processIds = suspects.SelectMany(s => ProgramClassifier.ProcessIdCandidates(s.ClientProcess)).Distinct().ToList();
 
@@ -203,6 +203,7 @@ public sealed class CollectionService(
         IReadOnlyList<DbLinkSuspect> suspects, DateTime now, CancellationToken ct)
     {
         var reassigned = new HashSet<long>();
+        var activeSessions = suspects.Where(s => s.Active).Select(s => s.SessionId).ToHashSet();
         // 同じ接続元セッションがプロセス一致していれば、SQL 一致の行にも対応セッションを設定する。
         // SPID は別のサーバーでも同じ値がありうるため、接続元 DB のサーバーからのセッションに限る（DbLinkProcessMatcher）
         var matchedBySession = found.Usages
@@ -256,10 +257,18 @@ public sealed class CollectionService(
             row.Action = u.Action;
             row.ServerProcess = u.ServerProcess;
             row.ClientProcess = u.ClientProcess;
-            row.SqlId = u.SqlId ?? row.SqlId;
-            row.SqlText = u.SqlText ?? row.SqlText;
+            // 監視対象側の DB Link のセッションが待機中なら、利用元がその時に実行している関数・SQL は DB Link と無関係
+            // （DB Link のセッションは文の実行後もつながったまま）。前回の値を残す。
+            // SQL 一致の行の SQL は DB Link を参照しているため残す
+            var linked = matchedBySession.TryGetValue((u.InstId, u.Sid, u.Serial, u.LogonTime), out var linkedSessionId);
+            var inUse = !linked || activeSessions.Contains(linkedSessionId);
+            if (inUse || u.MatchType != DbLinkMatchTypes.Process)
+            {
+                row.SqlId = u.SqlId ?? row.SqlId;
+                row.SqlText = u.SqlText ?? row.SqlText;
+            }
             // 実行中の PL/SQL（観測した時に実行していなければ前回の値を残す。関数経由の DB Link の経路に使う）
-            if (u.PlsqlEntry is not null || u.PlsqlCurrent is not null)
+            if (inUse && (u.PlsqlEntry is not null || u.PlsqlCurrent is not null))
             {
                 row.PlsqlEntry = u.PlsqlEntry;
                 row.PlsqlCurrent = u.PlsqlCurrent;

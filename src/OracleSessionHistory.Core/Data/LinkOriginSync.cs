@@ -62,9 +62,11 @@ public static class LinkOriginSync
                     // 同じ接続元セッションの行（SQL 一致の行）から、DB Link の名前・関数・SQL を補う
                     var same = list.Where(x => x.LinkSourceId == u.LinkSourceId && x.InstId == u.InstId && x.Sid == u.Sid && x.Serial == u.Serial && x.LogonTime == u.LogonTime)
                         .OrderByDescending(x => x.LastSeenAt).ThenByDescending(x => x.Id).ToList();
+                    // 関数は同じ行の組（呼び出した関数・実行中の関数）で使う（別の行から取ると実在しない呼び出しになる）
+                    var plsql = same.FirstOrDefault(x => x.PlsqlEntry is not null || x.PlsqlCurrent is not null);
                     var facts = new LinkUsageFacts(u.Machine?.Trim(), u.AppName, u.User, u.SourceName,
-                        same.Select(x => x.PlsqlEntry).FirstOrDefault(x => x is not null),
-                        same.Select(x => x.PlsqlCurrent).FirstOrDefault(x => x is not null),
+                        plsql?.PlsqlEntry,
+                        plsql?.PlsqlCurrent,
                         LinkRoute.LinkNameOf(same.Select(x => x.DbLinkName), u.SelectedLinks),
                         same.Select(x => x.SqlText).FirstOrDefault(x => x is not null));
                     UpstreamSessionFacts? up = null;
