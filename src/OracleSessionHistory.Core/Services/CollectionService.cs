@@ -128,7 +128,7 @@ public sealed class CollectionService(
         // 監視対象側の DB Link 疑いセッション（process は接続元の spid、MACHINE は接続元 DB サーバー）
         var suspects = await db.Sessions
             .Where(s => s.TargetId == targetId && s.IsConnected && s.ProcessKind == ProcessKinds.DbLinkSuspect)
-            .Select(s => new DbLinkSuspect(s.Id, s.ClientProcess, s.Machine, s.Status == "ACTIVE"))
+            .Select(s => new DbLinkSuspect(s.Id, s.ClientProcess, s.Machine, s.Status != null && s.Status.ToUpper() == "ACTIVE"))
             .ToListAsync(ct);
         var processIds = suspects.SelectMany(s => ProgramClassifier.ProcessIdCandidates(s.ClientProcess)).Distinct().ToList();
 
@@ -257,12 +257,15 @@ public sealed class CollectionService(
             row.Action = u.Action;
             row.ServerProcess = u.ServerProcess;
             row.ClientProcess = u.ClientProcess;
-            // 監視対象側の DB Link のセッションが待機中なら、利用元がその時に実行している関数・SQL は DB Link と無関係
-            // （DB Link のセッションは文の実行後もつながったまま）。前回の値を残す。
-            // SQL 一致の行の SQL は DB Link を参照しているため残す
-            var linked = matchedBySession.TryGetValue((u.InstId, u.Sid, u.Serial, u.LogonTime), out var linkedSessionId);
-            var inUse = !linked || activeSessions.Contains(linkedSessionId);
-            if (inUse || u.MatchType != DbLinkMatchTypes.Process)
+            // 監視対象側の DB Link のセッションが処理中（ACTIVE）の時だけ、利用元がその時に実行している関数・SQL を記録する。
+            // 待機中なら DB Link と無関係（DB Link のセッションは文の実行後もつながったまま）なので前回の値を残す。
+            // 今回照合できなければ、前回紐付けたセッションの状態で判定する。どちらも無ければ関数は記録しない。
+            // DB Link・シノニムを直接参照する SQL は、待機中でも DB Link を使った SQL として記録する
+            var gateSession = matchedBySession.TryGetValue((u.InstId, u.Sid, u.Serial, u.LogonTime), out var linkedSessionId)
+                ? linkedSessionId
+                : row.MatchedSessionId;
+            var inUse = gateSession is { } g && activeSessions.Contains(g);
+            if (inUse || u.SqlRefersLink)
             {
                 row.SqlId = u.SqlId ?? row.SqlId;
                 row.SqlText = u.SqlText ?? row.SqlText;

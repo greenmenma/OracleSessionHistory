@@ -130,7 +130,7 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
                 var matchType = DbLinkSqlMatcher.ReferencesLink(text, shortName) ? DbLinkMatchTypes.Sql
                     : synNames.Any(n => DbLinkSqlMatcher.ReferencesWord(text, n)) ? DbLinkMatchTypes.Synonym
                     : null;
-                return matchType is null ? null : Map(r, link, matchType);
+                return matchType is null ? null : Map(r, link, matchType) with { SqlRefersLink = true };
             }, ct, 60, prms);
             result.AddRange(rows.OfType<ObservedLinkUsage>());
         }
@@ -245,7 +245,11 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             var picked = DbLinkRelevance.PickSql(
                 new[] { r.SqlId, r.PrevSqlId }.OfType<string>().Select(id => texts.TryGetValue(id, out var t) ? ((string?)id, (string?)t.Text, t.Schema) : ((string?)id, (string?)null, (string?)null)),
                 r.Username, context.LinkShortNames, context.SynonymNames, [entry, current]);
-            return r with { PlsqlEntry = entry, PlsqlCurrent = current, SqlId = picked?.Id, SqlText = picked?.Text };
+            return r with
+            {
+                PlsqlEntry = entry, PlsqlCurrent = current, SqlId = picked?.Id, SqlText = picked?.Text,
+                SqlRefersLink = picked is { } p && DbLinkRelevance.IsSqlRelated(p.Text, context.LinkShortNames, context.SynonymNames, []),
+            };
         }).ToList();
 
         // 名前が分からない（権限が無い等）場合はオブジェクト ID で表示する

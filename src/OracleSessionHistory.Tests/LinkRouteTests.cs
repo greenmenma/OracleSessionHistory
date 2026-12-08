@@ -45,8 +45,10 @@ public class LinkRouteTests
     // 監視対象側のセッションの最後の SQL が DB Link・経路の関数と関係なければ、経路の SQL にしない
     [InlineData("insert into sys.aud$( action#,returncode) values(:1,:2)", null, null)]
     [InlineData("select 1 from dual", null, null)]
-    [InlineData("select ZAIKO.PKG_STOCK.GET_QTY(:1) from dual", "ZAIKO.PKG_STOCK.GET_QTY", "select ZAIKO.PKG_STOCK.GET_QTY(:1) from dual")]
-    public void 監視対象側の最後のSQLはDBLinkか経路の関数と関係するときだけ使う(string lastSql, string? entry, string? expected)
+    // 最後の SQL は今の値、関数は過去に観測した値のため、関数名（パッケージ名）だけの一致では組み合わせない
+    [InlineData("begin ZAIKO.PKG_STOCK.LIST(:1); end;", "ZAIKO.PKG_STOCK.GET_QTY", null)]
+    [InlineData("select * from STOCK@KOUKAI_LINK", "ZAIKO.PKG_STOCK.GET_QTY", "select * from STOCK@KOUKAI_LINK")]
+    public void 監視対象側の最後のSQLはDBLinkを直接参照するときだけ使う(string lastSql, string? entry, string? expected)
     {
         var up = new UpstreamSessionFacts("KIKAN-AP01", "IIS: JuchuWeb", null, lastSql, null, null, null, null, null);
         var o = LinkRoute.Resolve(Usage(entry) with { Sql = null }, up);

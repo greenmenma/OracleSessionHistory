@@ -68,7 +68,8 @@ public static class LinkOriginSync
                         plsql?.PlsqlEntry,
                         plsql?.PlsqlCurrent,
                         LinkRoute.LinkNameOf(same.Select(x => x.DbLinkName), u.SelectedLinks),
-                        same.Select(x => x.SqlText).FirstOrDefault(x => x is not null));
+                        // SQL もなるべく関数と同じ行（同じ時点の観測）から取る
+                        plsql?.SqlText ?? same.Select(x => x.SqlText).FirstOrDefault(x => x is not null));
                     UpstreamSessionFacts? up = null;
                     if (u.SourceTargetId is { } tid) upstream.TryGetValue((tid, u.InstId, u.Sid, u.Serial, u.LogonTime), out up);
                     origin = LinkRoute.Resolve(facts, up);

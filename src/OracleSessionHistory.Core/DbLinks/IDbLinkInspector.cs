@@ -34,6 +34,11 @@ public sealed record ObservedLinkUsage
     public string? PrevSqlId { get; init; }
     /// <summary>DB Link を使った SQL（DB Link・シノニム・DB Link を使う関数を参照しているものだけ。<see cref="DbLinkRelevance"/>）</summary>
     public string? SqlText { get; init; }
+    /// <summary>
+    /// SQL が DB Link・DB Link を指すシノニムを直接参照しているか（関数名だけで関係ありとしたものは false）。
+    /// 直接参照している SQL は、DB Link のセッションが待機中に観測しても DB Link を使った SQL として記録する
+    /// </summary>
+    public bool SqlRefersLink { get; init; }
     /// <summary>アプリが呼び出した最上位の PL/SQL（所有者.パッケージ.サブプログラム）。PL/SQL を実行していなければ null</summary>
     public string? PlsqlEntry { get; init; }
     /// <summary>実行中の PL/SQL（DB Link を使っている関数等）</summary>
