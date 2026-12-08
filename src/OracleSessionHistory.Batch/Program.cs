@@ -1,9 +1,12 @@
 using OracleSessionHistory.Batch;
 using OracleSessionHistory.Core;
+using OracleSessionHistory.Core.Logging;
 
 var builder = Host.CreateApplicationBuilder(args);
 
 builder.AddServiceDefaults();
+// Warning 以上のログを履歴 DB にも保存する（画面の「ログ」）
+builder.AddDbLogging();
 // Windows サービスとして登録した場合にも動作するようにする
 builder.Services.AddWindowsService(o => o.ServiceName = "OracleSessionHistory.Batch");
 

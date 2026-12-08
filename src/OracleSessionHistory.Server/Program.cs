@@ -1,11 +1,14 @@
 using System.Text.Json.Serialization;
 using OracleSessionHistory.Core;
+using OracleSessionHistory.Core.Logging;
 using OracleSessionHistory.Core.Data;
 using OracleSessionHistory.Server.Api;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
+// Warning 以上のログを履歴 DB にも保存する（画面の「ログ」）
+builder.AddDbLogging();
 builder.Services.AddProblemDetails();
 builder.Services.AddOracleSessionHistoryCore(builder.Configuration);
 builder.Services.ConfigureHttpJsonOptions(o =>

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using OracleSessionHistory.Core.Data;
+using OracleSessionHistory.Core.Logging;
 using OracleSessionHistory.Core.Services;
 
 namespace OracleSessionHistory.Batch;
@@ -14,6 +15,7 @@ public sealed class CollectorHost(
     IDbContextFactory<AppDbContext> dbFactory,
     CollectionService collection,
     IOptions<CollectorOptions> options,
+    IOptions<DbLogOptions> logOptions,
     ILogger<CollectorHost> logger) : BackgroundService
 {
     private sealed record Runner(DateTime UpdatedAt, CancellationTokenSource Cts, Task Task);
@@ -35,6 +37,11 @@ public sealed class CollectorHost(
                 {
                     var deleted = await collection.CleanupAsync(options.Value.RetentionDays, stoppingToken);
                     if (deleted > 0) logger.LogInformation("保持期間を過ぎた履歴を {Count} 件削除しました", deleted);
+                    await using (var db = await dbFactory.CreateDbContextAsync(stoppingToken))
+                    {
+                        var logs = await AppDbMaintenance.DeleteExpiredLogsAsync(db, DateTime.Now.AddDays(-logOptions.Value.RetainedDays), stoppingToken);
+                        if (logs > 0) logger.LogInformation("保持期間を過ぎたログを {Count} 件削除しました", logs);
+                    }
                     lastCleanup = DateTime.Now;
                 }
             }
