@@ -35,7 +35,7 @@ public sealed record ObservedLinkUsage
     /// <summary>DB Link を使った SQL（DB Link・シノニム・DB Link を使う関数を参照しているものだけ。<see cref="DbLinkRelevance"/>）</summary>
     public string? SqlText { get; init; }
     /// <summary>
-    /// SQL が DB Link・DB Link を指すシノニムを直接参照しているか（関数名だけで関係ありとしたものは false）。
+    /// SQL が DB Link 接続元で選んだ DB Link を @ で直接参照しているか（<see cref="DbLinkRelevance.RefersSelectedLink"/>）。
     /// 直接参照している SQL は、DB Link のセッションが待機中に観測しても DB Link を使った SQL として記録する
     /// </summary>
     public bool SqlRefersLink { get; init; }

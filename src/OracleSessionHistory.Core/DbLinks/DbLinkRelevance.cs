@@ -63,6 +63,16 @@ public static class DbLinkRelevance
     }
 
     /// <summary>
+    /// SQL が DB Link 接続元で選んだ DB Link を @ で直接参照しているか。直接参照する SQL は、DB Link のセッションが待機中に観測しても
+    /// DB Link を使った SQL として記録する。DB Link を選んでいなければ（どの DB 向けか分からないため）false。
+    /// シノニム名の単語一致は同名の表・列の可能性があるため含めない
+    /// </summary>
+    /// <param name="selectedLinks">選んだ DB Link（短い名前）。null は選んでいない</param>
+    public static bool RefersSelectedLink(string? sql, IReadOnlySet<string>? selectedLinks) =>
+        selectedLinks is { Count: > 0 } && !string.IsNullOrWhiteSpace(sql)
+        && selectedLinks.Any(l => DbLinkSqlMatcher.ReferencesLink(sql, l));
+
+    /// <summary>
     /// dba_dependencies.referenced_link_name・dba_synonyms.db_link（"LINK.WORLD" 形式。所有者は付かない）の短い名前（LINK）
     /// </summary>
     public static string RefLinkShortName(string refLink)

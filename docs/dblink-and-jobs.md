@@ -34,7 +34,7 @@ SPID は OS のプロセス／スレッド ID のため、別のサーバーで�
 - 関数は `gv$session` の `plsql_entry_object_id`（アプリが呼び出した最上位）・`plsql_object_id`（実行中）を `dba_procedures`（無ければ `all_procedures`）で名前にします。PL/SQL を実行していない瞬間に観測した場合は前回の値を残します。
 - **DB Link と関係するものだけを記録します**（`DbLinkRelevance`）。DB Link のセッションは文の実行が終わってもつながったままのため、利用元のセッションがその時に実行している関数・SQL は DB Link と無関係なことがあります。
   - 監視対象側の DB Link のセッション（ORACLE.EXE）が、最後に取得した時に **処理中（STATUS=ACTIVE）だった場合だけ**、利用元の関数・SQL を記録します。待機中（INACTIVE）なら利用元は DB Link を使っていないため、前回の値を残します（`CollectionService.UpsertUsagesAsync`）。今回照合できなかった利用元は前回紐付けたセッションの状態で判定し、一度も紐付けていない利用元には関数を記録しません。
-  - DB Link・DB Link を指すシノニムを **直接参照する SQL** は、待機中でも DB Link を使った SQL として記録します（関数名だけで関係ありとした SQL は処理中の時だけ）。
+  - DB Link 接続元で選んだ DB Link を `@名前` で **直接参照する SQL** は、待機中でも DB Link を使った SQL として記録します。それ以外（DB Link を選んでいない場合、シノニム・関数名で関係ありとした SQL）は処理中の時だけです。
   - 短い処理は ACTIVE の瞬間を観測できず、関数が出ないことがあります。
   - 対象の DB Link は、DB Link 接続元で選んだ DB Link です（選んでいなければ接続元 DB のすべての DB Link）。利用元のセッションが別の DB 向けの DB Link を使う関数・SQL を実行していても紐付けません。
   - 関数：`dba_dependencies`（無ければ `all_dependencies`）で依存関係をたどり（最大 6 段・1,000 オブジェクト。ビュー・パッケージ・シノニム経由、参照する表のトリガー（`dba_triggers`）経由を含む）、対象の DB Link のリモートのオブジェクト（`referenced_link_name`）か、対象の DB Link を指すシノニムに届くものだけ残します。実行中の関数が DB Link を使っていれば、呼び出した最上位の関数も残します。名前や依存関係が引けない関数は出しません。

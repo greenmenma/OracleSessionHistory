@@ -130,7 +130,7 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
                 var matchType = DbLinkSqlMatcher.ReferencesLink(text, shortName) ? DbLinkMatchTypes.Sql
                     : synNames.Any(n => DbLinkSqlMatcher.ReferencesWord(text, n)) ? DbLinkMatchTypes.Synonym
                     : null;
-                return matchType is null ? null : Map(r, link, matchType) with { SqlRefersLink = true };
+                return matchType is null ? null : Map(r, link, matchType) with { SqlRefersLink = DbLinkRelevance.RefersSelectedLink(text, context.Restrict) };
             }, ct, 60, prms);
             result.AddRange(rows.OfType<ObservedLinkUsage>());
         }
@@ -248,7 +248,7 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             return r with
             {
                 PlsqlEntry = entry, PlsqlCurrent = current, SqlId = picked?.Id, SqlText = picked?.Text,
-                SqlRefersLink = picked is { } p && DbLinkRelevance.IsSqlRelated(p.Text, context.LinkShortNames, context.SynonymNames, []),
+                SqlRefersLink = DbLinkRelevance.RefersSelectedLink(picked?.Text, context.Restrict),
             };
         }).ToList();
 

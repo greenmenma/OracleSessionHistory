@@ -162,4 +162,18 @@ public class DbLinkRelevanceTests
 
         Assert.Null(DbLinkRelevance.PickSql([("a1", "insert into sys.aud$( action#) values(:1)", null), (null, null, null)], "ZAIKO", Links, Synonyms, []));
     }
+
+    [Theory]
+    // 選んだ DB Link を @ で参照する SQL だけが「直接参照」（待機中でも記録する）
+    [InlineData("select * from STOCK@KOUKAI_LINK", true, true)]
+    [InlineData("select * from STOCK@\"KOUKAI_LINK\".WORLD", true, true)]
+    // DB Link を選んでいなければ、どの DB 向けか分からないため直接参照としない
+    [InlineData("select * from STOCK@KOUKAI_LINK", false, false)]
+    // 別の DB 向けの DB Link
+    [InlineData("select * from ORDERS@OTHER_LINK", true, false)]
+    // シノニム名の単語一致だけ（同名の表・列の可能性がある）は直接参照としない
+    [InlineData("select * from r_zaiko", true, false)]
+    [InlineData(null, true, false)]
+    public void RefersSelectedLink(string? sql, bool selected, bool expected) =>
+        Assert.Equal(expected, DbLinkRelevance.RefersSelectedLink(sql, selected ? new HashSet<string> { "KOUKAI_LINK" } : null));
 }
