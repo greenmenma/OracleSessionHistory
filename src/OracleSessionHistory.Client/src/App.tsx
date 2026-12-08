@@ -4,11 +4,13 @@ import { useRoute, navigate } from './router'
 import SummaryPage from './pages/SummaryPage'
 import SessionsPage from './pages/SessionsPage'
 import SettingsPage from './pages/SettingsPage'
+import LogsPage from './pages/LogsPage'
 
 const menus = [
   { path: '/', label: 'サマリー' },
   { path: '/sessions', label: 'セッション履歴' },
   { path: '/settings', label: '設定' },
+  { path: '/logs', label: 'ログ' },
 ]
 
 const TARGET_KEY = 'oraclesessionhistory.targetId'
@@ -50,6 +52,9 @@ export default function App() {
       break
     case '/settings':
       page = <SettingsPage onChanged={loadTargets} query={route.query} />
+      break
+    case '/logs':
+      page = <LogsPage query={route.query} />
       break
     default:
       page = <SummaryPage targetId={effectiveTargetId} />

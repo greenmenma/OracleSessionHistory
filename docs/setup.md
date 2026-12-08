@@ -161,6 +161,16 @@ Batch・Server とも、Warning 以上のログ（取得失敗・DB Link 接続�
 - Batch を Windows サービスで動かしている場合は、Warning 以上が Windows のイベントログ（アプリケーション）にも出力されます。
 - デバッグ時は Aspire ダッシュボードの各リソースのログでも確認できます。
 
+#### 画面の「ログ」（履歴 DB への保存）
+
+Warning 以上のログは履歴 DB（`AppLogs`）にも保存し、画面のメニュー「ログ」で確認できます（Batch と Server が別のサーバーでも両方見られます）。DB に接続できないときのエラーはファイルにだけ残ります。設定は `appsettings.json` の `DbLog` セクションです（Batch・Server それぞれ）。
+
+| 項目 | 既定値 | 内容 |
+|---|---|---|
+| `Enabled` | true | false で履歴 DB に保存しない（ファイルへの出力はそのまま） |
+| `MinimumLevel` | `Warning` | 保存する最低レベル |
+| `RetainedDays` | 31 | 保持日数。Batch の設定値で、Batch が 6 時間ごとに古いログを削除する |
+
 ### セキュリティ
 
 - 接続文字列とプロセス情報取得用アカウントのパスワードは履歴 DB に平文で保存されます。履歴 DB ファイルのアクセス権を Batch / Server の実行ユーザに限定してください。

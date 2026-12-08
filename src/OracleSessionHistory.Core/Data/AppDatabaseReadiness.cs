@@ -10,5 +10,7 @@ public sealed class AppDatabaseReadiness
 
     public void MarkReady() => _ready.TrySetResult();
 
+    public bool IsReady => _ready.Task.IsCompleted;
+
     public Task WaitAsync(CancellationToken ct) => _ready.Task.WaitAsync(ct);
 }
