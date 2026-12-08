@@ -115,4 +115,51 @@ public class DbLinkRelevanceTests
         var r = DbLinkRelevance.KeepLinkPlsql("OBJECT_ID=1", null, "OBJECT_ID=2", null, Users);
         Assert.Equal(((string?)null, (string?)null), r);
     }
+
+    [Fact]
+    public void 選んだDBLinkだけを使うオブジェクトに絞れる()
+    {
+        // 利用元のセッションが監視対象へのリンク（KOUKAI_LINK）を開いたまま、別の DB 向けのリンクを使う関数を実行した場合
+        var deps = new[]
+        {
+            Dep("F_TARGET", "STOCK", link: "KOUKAI_LINK.WORLD"),
+            Dep("F_OTHER", "STOCK", link: "OTHER_LINK.WORLD"),
+            Dep("F_SYN_OTHER", "R_OTHER", "SYNONYM", refOwner: "PUBLIC"),
+        };
+        var users = DbLinkRelevance.LinkUsers(deps, new HashSet<(string, string)>(), new HashSet<string> { "KOUKAI_LINK" });
+
+        Assert.Equal([("ZAIKO", "F_TARGET")], users);
+    }
+
+    [Theory]
+    [InlineData("KOUKAI_LINK.WORLD", "KOUKAI_LINK")]
+    [InlineData("koukai_link", "KOUKAI_LINK")]
+    [InlineData("\"Koukai\".WORLD", "KOUKAI")]
+    public void 参照先のDBLink名から短い名前を取り出す(string refLink, string expected) =>
+        Assert.Equal(expected, DbLinkRelevance.RefLinkShortName(refLink));
+
+    [Fact]
+    public void 実行中の関数だけがDBLinkを使っていれば両方残す()
+    {
+        var r = DbLinkRelevance.KeepLinkPlsql(null, null, "ZAIKO.F_REMOTE", ("ZAIKO", "F_REMOTE"), Users);
+        Assert.Equal(((string?)null, "ZAIKO.F_REMOTE"), r);
+    }
+
+    [Fact]
+    public void 単体の関数名でもSQLを照合する() =>
+        Assert.True(DbLinkRelevance.IsSqlRelated("select f_remote(:1) from dual", [], [], ["ZAIKO.F_REMOTE"]));
+
+    [Fact]
+    public void SQLは実行中から直前の順に内部のものと無関係なものを除いて選ぶ()
+    {
+        var picked = DbLinkRelevance.PickSql(
+        [
+            ("a1", "insert into sys.aud$( action#) values(:1)", "SYS"),     // 内部の SQL
+            ("a2", "update HACCHU set qty = :1", "ZAIKO"),                  // 無関係
+            ("a3", "select * from STOCK@KOUKAI_LINK", "ZAIKO"),
+        ], "ZAIKO", Links, Synonyms, []);
+        Assert.Equal(("a3", "select * from STOCK@KOUKAI_LINK"), picked);
+
+        Assert.Null(DbLinkRelevance.PickSql([("a1", "insert into sys.aud$( action#) values(:1)", null), (null, null, null)], "ZAIKO", Links, Synonyms, []));
+    }
 }

@@ -75,19 +75,27 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             result.AddRange(await OracleDb.QueryAsync(conn, sql, r => Map(r, DbLinkMatchTypes.ProcessOnlyLinkName, DbLinkMatchTypes.Process), ct, 30, prms));
         }
 
-        // SQL・関数が DB Link と関係するかの照合に使う（接続元 DB のすべての DB Link と、DB Link を指すシノニム）
-        var synonyms = await LoadSynonymsAsync(conn, ct);
+        // SQL・関数が DB Link と関係するかの照合に使う DB Link とシノニム。
+        // DB Link を選んでいればその DB Link だけ（利用元のセッションが別の DB 向けの DB Link も使う場合に、その関数・SQL を紐付けない）。
+        // 選んでいなければ接続元 DB のすべての DB Link
+        var dictionary = await LoadDictionaryAsync(conn, source.ConnectionString, warnings, ct);
+        var synonyms = dictionary.Synonyms;
+        IReadOnlySet<string>? restrict = source.SelectedLinks.Count > 0
+            ? source.SelectedLinks.Select(DbLinkSqlMatcher.ShortName).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+        var linkSynonyms = synonyms.Where(x => restrict is null || restrict.Contains(DbLinkRelevance.RefLinkShortName(x.DbLink))).ToList();
         var context = new RelevanceContext(
-            (await LoadLinkNamesAsync(conn, ct)).Concat(source.SelectedLinks).Select(DbLinkSqlMatcher.ShortName).ToHashSet(StringComparer.OrdinalIgnoreCase),
-            synonyms.Select(s => s.Name.ToUpperInvariant()).ToHashSet(),
-            synonyms.Select(s => (s.Owner.ToUpperInvariant(), s.Name.ToUpperInvariant())).ToHashSet());
+            restrict ?? dictionary.LinkNames.Select(DbLinkSqlMatcher.ShortName).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            linkSynonyms.Select(x => x.Name.ToUpperInvariant()).ToHashSet(),
+            linkSynonyms.Select(x => (x.Owner.ToUpperInvariant(), x.Name.ToUpperInvariant())).ToHashSet(),
+            restrict);
 
-        if (source.SelectedLinks.Count == 0) return new DbLinkUsageResult(await AddDetailsAsync(conn, result, context, warnings, ct), warnings, hosts);
+        if (source.SelectedLinks.Count == 0) return new DbLinkUsageResult(await AddDetailsAsync(conn, source.ConnectionString, result, context, warnings, ct), warnings, hosts);
 
         if ((await MissingViewsAsync(conn, [SqlAreaView], ct)).Count > 0)
         {
             warnings.Add($"SQL 一致: {SqlAreaView} を参照できないため、SQL テキストでの検索を行いません（ORA-00942）。{GrantHint([SqlAreaView], conn)}");
-            return new DbLinkUsageResult(await AddDetailsAsync(conn, result, context, warnings, ct), warnings, hosts);
+            return new DbLinkUsageResult(await AddDetailsAsync(conn, source.ConnectionString, result, context, warnings, ct), warnings, hosts);
         }
 
         // ---- 2. SQL テキスト一致（@DBLINK またはそれを参照するシノニム） ----
@@ -95,7 +103,7 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
         {
             var shortName = DbLinkSqlMatcher.ShortName(link);
             var synNames = synonyms
-                .Where(s => DbLinkSqlMatcher.ShortName("X." + s.DbLink) == shortName)
+                .Where(s => DbLinkRelevance.RefLinkShortName(s.DbLink) == shortName)
                 .Select(s => s.Name.ToUpperInvariant())
                 .Distinct()
                 .Take(MaxSynonymPatterns)
@@ -127,16 +135,28 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             result.AddRange(rows.OfType<ObservedLinkUsage>());
         }
 
-        return new DbLinkUsageResult(await AddDetailsAsync(conn, result, context, warnings, ct), warnings, hosts);
+        return new DbLinkUsageResult(await AddDetailsAsync(conn, source.ConnectionString, result, context, warnings, ct), warnings, hosts);
     }
 
     /// <summary>SQL・関数が DB Link と関係するかの照合に使う名前</summary>
+    /// <param name="Restrict">DB Link 接続元で選んだ DB Link（短い名前）。null は選んでいない（すべての DB Link）</param>
     private sealed record RelevanceContext(
-        IReadOnlySet<string> LinkShortNames, IReadOnlySet<string> SynonymNames, IReadOnlySet<(string Owner, string Name)> LinkSynonyms);
+        IReadOnlySet<string> LinkShortNames, IReadOnlySet<string> SynonymNames, IReadOnlySet<(string Owner, string Name)> LinkSynonyms,
+        IReadOnlySet<string>? Restrict);
 
-    /// <summary>依存関係をたどる深さ（関数 → パッケージ → ビュー → シノニム 程度）</summary>
-    private const int MaxDependencyDepth = 4;
-    private const int MaxDependencyObjects = 500;
+    /// <summary>依存関係をたどる深さ（関数 → パッケージ → ビュー → シノニム → … ）</summary>
+    private const int MaxDependencyDepth = 6;
+    private const int MaxDependencyObjects = 1000;
+
+    /// <summary>ディクショナリ（DB Link・シノニム・依存関係）を読み直す間隔。ほとんど変わらないため、30 秒ごとの取得のたびには読まない</summary>
+    private static readonly TimeSpan DictionaryCacheDuration = TimeSpan.FromMinutes(10);
+
+    private sealed record DictionaryCache(DateTime Expires, List<(string Owner, string Name, string DbLink)> Synonyms, List<string> LinkNames);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DictionaryCache> _dictionaries = new();
+
+    /// <summary>オブジェクトごとの参照先（依存関係とトリガー）。キーは（接続文字列, 所有者, 名前）</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string, string, string), (DateTime Expires, List<PlsqlDependency> Edges)> _edges = new();
 
     /// <summary>
     /// 利用元に付加情報を付ける（失敗しても警告にとどめ、利用元の記録は続ける）：
@@ -144,7 +164,7 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
     /// ・SQL（実行中／直前）。DB Link・シノニム・DB Link を使う関数を参照するものだけ残し、Oracle 内部の SQL（監査等）は除く
     /// DB Link のセッションは文の実行後もつながったままのため、利用元がその時に実行している SQL・関数は DB Link と無関係なことがある
     /// </summary>
-    private static async Task<List<ObservedLinkUsage>> AddDetailsAsync(OracleConnection conn, List<ObservedLinkUsage> rows, RelevanceContext context,
+    private async Task<List<ObservedLinkUsage>> AddDetailsAsync(OracleConnection conn, string connectionString, List<ObservedLinkUsage> rows, RelevanceContext context,
         List<string> warnings, CancellationToken ct)
     {
         if (rows.Count == 0) return rows;
@@ -189,7 +209,7 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
 
         // ---- DB Link を使うオブジェクト（依存関係をたどる） ----
         var linkUsers = objects.Count > 0
-            ? await LoadLinkUsersAsync(conn, objects.Values.Distinct().ToList(), context.LinkSynonyms, warnings, ct)
+            ? await LoadLinkUsersAsync(conn, connectionString, objects.Values.Distinct().ToList(), context, warnings, ct)
             : [];
 
         var plsql = rows.Select(r => DbLinkRelevance.KeepLinkPlsql(
@@ -222,11 +242,10 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
             var (entry, current) = plsql[i];
             if (r.SqlText is not null) return r with { PlsqlEntry = entry, PlsqlCurrent = current };
             // 実行中の SQL、無ければ直前の SQL のうち、DB Link と関係するもの
-            var related = new[] { r.SqlId, r.PrevSqlId }.OfType<string>()
-                .Select(id => texts.TryGetValue(id, out var t) ? (Id: id, t.Text, t.Schema) : default)
-                .FirstOrDefault(t => t.Id is not null && !SqlTextRules.IsInternal(t.Schema, t.Text, r.Username)
-                                     && DbLinkRelevance.IsSqlRelated(t.Text, context.LinkShortNames, context.SynonymNames, [entry, current]));
-            return r with { PlsqlEntry = entry, PlsqlCurrent = current, SqlId = related.Id, SqlText = related.Text };
+            var picked = DbLinkRelevance.PickSql(
+                new[] { r.SqlId, r.PrevSqlId }.OfType<string>().Select(id => texts.TryGetValue(id, out var t) ? (id, t.Text, t.Schema) : (id, (string?)null, (string?)null)),
+                r.Username, context.LinkShortNames, context.SynonymNames, [entry, current]);
+            return r with { PlsqlEntry = entry, PlsqlCurrent = current, SqlId = picked?.Id, SqlText = picked?.Text };
         }).ToList();
 
         // 名前が分からない（権限が無い等）場合はオブジェクト ID で表示する
@@ -235,58 +254,161 @@ public sealed class OracleDbLinkInspector : IDbLinkInspector
     }
 
     /// <summary>
-    /// 指定したオブジェクトから依存関係（dba_dependencies）をたどり、DB Link を使うオブジェクトを返す（<see cref="DbLinkRelevance.LinkUsers"/>）。
-    /// 参照できなければ警告にとどめ、空（関数を経路に出さない）を返す
+    /// 指定したオブジェクトから参照先（dba_dependencies と、参照する表のトリガー dba_triggers）をたどり、
+    /// 対象の DB Link を使うオブジェクトを返す（<see cref="DbLinkRelevance.LinkUsers"/>）。
+    /// 依存関係を参照できなければ警告にとどめ、空（関数を経路に出さない）を返す
     /// </summary>
-    private static async Task<HashSet<(string Owner, string Name)>> LoadLinkUsersAsync(OracleConnection conn, List<(string Owner, string Name)> start,
-        IReadOnlySet<(string Owner, string Name)> linkSynonyms, List<string> warnings, CancellationToken ct)
+    private async Task<HashSet<(string Owner, string Name)>> LoadLinkUsersAsync(OracleConnection conn, string connectionString,
+        List<(string Owner, string Name)> start, RelevanceContext context, List<string> warnings, CancellationToken ct)
     {
         var deps = new List<PlsqlDependency>();
         var visited = new HashSet<(string, string)>(start);
         var frontier = start;
-        foreach (var view in new[] { "dba_dependencies", "all_dependencies" })
+        try
+        {
+            for (var depth = 0; depth < MaxDependencyDepth && frontier.Count > 0; depth++)
+            {
+                var found = await LoadEdgesAsync(conn, connectionString, frontier, warnings, ct);
+                if (found is null) return [];
+                deps.AddRange(found);
+                // 次はローカルの参照先（ビュー・関数・パッケージ・シノニム・トリガー等）をたどる。
+                // リモートの参照先はそれ自体が DB Link の利用。SYS のもの（DBMS_* 等）はたどらない
+                var next = found.Where(d => string.IsNullOrWhiteSpace(d.RefLink) && d.RefOwner.Length > 0 && d.RefOwner != "SYS")
+                    .Select(d => (d.RefOwner, d.RefName))
+                    .Where(x => !visited.Contains(x))
+                    .Distinct()
+                    .ToList();
+                if (visited.Count + next.Count > MaxDependencyObjects)
+                {
+                    warnings.Add($"関数の依存関係: 参照先が多いため {MaxDependencyObjects} 件でたどるのを打ち切りました（DB Link を使う関数を表示できない場合があります）");
+                    next = next.Take(Math.Max(0, MaxDependencyObjects - visited.Count)).ToList();
+                }
+                visited.UnionWith(next);
+                frontier = next;
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            warnings.Add($"関数の依存関係: {ex.Message}");
+            return [];
+        }
+        return DbLinkRelevance.LinkUsers(deps, context.LinkSynonyms, context.Restrict);
+    }
+
+    /// <summary>
+    /// オブジェクトの参照先（依存関係と、表・ビューのトリガー）。<see cref="DictionaryCacheDuration"/> の間は前回の値を使う。
+    /// 依存関係のビューを参照できなければ null（警告を出す）
+    /// </summary>
+    private async Task<List<PlsqlDependency>?> LoadEdgesAsync(OracleConnection conn, string connectionString, List<(string Owner, string Name)> objects,
+        List<string> warnings, CancellationToken ct)
+    {
+        var now = DateTime.Now;
+        var result = new List<PlsqlDependency>();
+        var missing = new List<(string Owner, string Name)>();
+        foreach (var o in objects)
+        {
+            if (_edges.TryGetValue((connectionString, o.Owner, o.Name), out var c) && c.Expires > now) result.AddRange(c.Edges);
+            else missing.Add(o);
+        }
+        if (missing.Count == 0) return result;
+
+        var found = await QueryByObjectsAsync(conn, missing, ["dba_dependencies", "all_dependencies"], "owner", "name",
+            "select owner, name, referenced_owner, referenced_name, referenced_type, referenced_link_name from {0} where {1}",
+            r => new PlsqlDependency(r.Str("owner")!.ToUpperInvariant(), r.Str("name")!.ToUpperInvariant(),
+                (r.Str("referenced_owner") ?? "").ToUpperInvariant(), (r.Str("referenced_name") ?? "").ToUpperInvariant(),
+                (r.Str("referenced_type") ?? "").ToUpperInvariant(), r.Str("referenced_link_name")), ct);
+        if (found is null)
+        {
+            warnings.Add($"関数の依存関係: dba_dependencies を参照できないため、DB Link を使った関数を表示しません。{GrantHint(["dba_dependencies"], conn)}");
+            return null;
+        }
+        // 表・ビューに INSERT 等をすると、そのトリガーが実行される（トリガーが DB Link を使う場合）。トリガーは見られなくても続ける
+        List<PlsqlDependency> triggers;
+        try
+        {
+            triggers = await QueryByObjectsAsync(conn, missing, ["dba_triggers", "all_triggers"], "table_owner", "table_name",
+                "select owner, trigger_name, table_owner, table_name from {0} where status = 'ENABLED' and ({1})",
+                r => new PlsqlDependency((r.Str("table_owner") ?? "").ToUpperInvariant(), (r.Str("table_name") ?? "").ToUpperInvariant(),
+                    r.Str("owner")!.ToUpperInvariant(), r.Str("trigger_name")!.ToUpperInvariant(), "TRIGGER", null), ct) ?? [];
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            warnings.Add($"トリガー: {ex.Message}");
+            triggers = [];
+        }
+
+        var expires = now + DictionaryCacheDuration;
+        var edges = found.Concat(triggers).ToList();
+        foreach (var o in missing)
+            _edges[(connectionString, o.Owner, o.Name)] = (expires, edges.Where(e => e.Owner == o.Owner && e.Name == o.Name).ToList());
+        // 期限切れを掃除する（DB Link 接続元の数 × 関数の数程度なので、取得のたびでよい）
+        foreach (var k in _edges.Where(x => x.Value.Expires <= now).Select(x => x.Key).ToList()) _edges.TryRemove(k, out _);
+        result.AddRange(edges);
+        return result;
+    }
+
+    /// <summary>
+    /// （所有者, 名前）の組で絞って照会する。最初のビューが ORA-00942 なら次のビューで再試行し、どれも参照できなければ null
+    /// </summary>
+    /// <param name="sql">{0} にビュー名、{1} に条件が入る</param>
+    private static async Task<List<T>?> QueryByObjectsAsync<T>(OracleConnection conn, List<(string Owner, string Name)> objects, string[] views,
+        string ownerColumn, string nameColumn, string sql, Func<System.Data.IDataRecord, T> map, CancellationToken ct)
+    {
+        foreach (var view in views)
         {
             try
             {
-                for (var depth = 0; depth < MaxDependencyDepth && frontier.Count > 0; depth++)
+                var list = new List<T>();
+                foreach (var chunk in objects.Chunk(100))
                 {
-                    var found = new List<PlsqlDependency>();
-                    foreach (var chunk in frontier.Chunk(100))
-                    {
-                        var cond = string.Join(" or ", chunk.Select((_, i) => $"(owner = :w{i} and name = :n{i})"));
-                        var prms = chunk.SelectMany((o, i) => new[] { new OracleParameter($"w{i}", o.Owner), new OracleParameter($"n{i}", o.Name) }).ToArray();
-                        found.AddRange(await OracleDb.QueryAsync(conn,
-                            $"select owner, name, referenced_owner, referenced_name, referenced_type, referenced_link_name from {view} where {cond}",
-                            r => new PlsqlDependency(r.Str("owner")!.ToUpperInvariant(), r.Str("name")!.ToUpperInvariant(),
-                                (r.Str("referenced_owner") ?? "").ToUpperInvariant(), (r.Str("referenced_name") ?? "").ToUpperInvariant(),
-                                (r.Str("referenced_type") ?? "").ToUpperInvariant(), r.Str("referenced_link_name")),
-                            ct, 30, prms));
-                    }
-                    deps.AddRange(found);
-                    // 次はローカルの参照先（ビュー・関数・パッケージ・シノニム等）をたどる。リモートの参照先はそれ自体が DB Link の利用
-                    frontier = found.Where(d => string.IsNullOrWhiteSpace(d.RefLink) && d.RefOwner.Length > 0 && d.RefOwner != "SYS")
-                        .Select(d => (d.RefOwner, d.RefName))
-                        .Where(visited.Add)
-                        .Take(Math.Max(0, MaxDependencyObjects - visited.Count))
-                        .ToList();
+                    var cond = string.Join(" or ", chunk.Select((_, i) => $"({ownerColumn} = :w{i} and {nameColumn} = :n{i})"));
+                    var prms = chunk.SelectMany((o, i) => new[] { new OracleParameter($"w{i}", o.Owner), new OracleParameter($"n{i}", o.Name) }).ToArray();
+                    list.AddRange(await OracleDb.QueryAsync(conn, string.Format(sql, view, cond), map, ct, 30, prms));
                 }
-                return DbLinkRelevance.LinkUsers(deps, linkSynonyms);
+                return list;
             }
             catch (OracleException ex) when (ex.Number == 942)
             {
-                // 権限が無ければ all_dependencies で再試行（接続ユーザーから見える分だけ）
-                deps.Clear();
-                visited = new HashSet<(string, string)>(start);
-                frontier = start;
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                warnings.Add($"関数の依存関係: {ex.Message}");
-                return [];
+                // 権限が無ければ all_* で再試行（接続ユーザーから見える分だけ）
             }
         }
-        warnings.Add($"関数の依存関係: dba_dependencies を参照できないため、DB Link を使った関数を表示しません。{GrantHint(["dba_dependencies"], conn)}");
-        return [];
+        return null;
+    }
+
+    /// <summary>
+    /// 接続元 DB の DB Link とそれを指すシノニム。<see cref="DictionaryCacheDuration"/> の間は前回の値を使う。
+    /// 読めなくても警告にとどめ、利用元の特定は続ける（照合に使う名前が減るだけ）
+    /// </summary>
+    private async Task<DictionaryCache> LoadDictionaryAsync(OracleConnection conn, string connectionString, List<string> warnings, CancellationToken ct)
+    {
+        var now = DateTime.Now;
+        if (_dictionaries.TryGetValue(connectionString, out var cached) && cached.Expires > now) return cached;
+
+        var ok = true;
+        List<(string Owner, string Name, string DbLink)> synonyms = [];
+        List<string> links = [];
+        try
+        {
+            synonyms = await LoadSynonymsAsync(conn, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            warnings.Add($"シノニム: {ex.Message}");
+            ok = false;
+        }
+        try
+        {
+            links = await LoadLinkNamesAsync(conn, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            warnings.Add($"DB Link 一覧: {ex.Message}");
+            ok = false;
+        }
+        var result = new DictionaryCache(now + DictionaryCacheDuration, synonyms, links);
+        // 読めなかった場合は次の取得で読み直す
+        if (ok) _dictionaries[connectionString] = result;
+        return result;
     }
 
     /// <summary>接続元 DB の DB Link の名前（OWNER.DB_LINK）。参照できなければ空</summary>

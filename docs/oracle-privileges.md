@@ -41,6 +41,7 @@ GRANT SELECT ON sys.dba_synonyms TO monitor;   -- 無い場合は all_synonyms
 GRANT SELECT ON sys.gv_$instance TO monitor;   -- 接続元 DB のサーバー名（プロセス一致の照合）
 GRANT SELECT ON sys.dba_procedures TO monitor; -- 無い場合は all_procedures（DB Link を使った関数の名前）
 GRANT SELECT ON sys.dba_dependencies TO monitor; -- 無い場合は all_dependencies（関数が DB Link を使うかの確認）
+GRANT SELECT ON sys.dba_triggers TO monitor;     -- 無い場合は all_triggers（トリガー経由で DB Link を使う関数の確認。無くても続ける）
 ```
 
 - `gv$session` / `gv$process` が参照できない場合は、設定画面の DB Link 接続元の「エラー」欄に、不足しているビューと付与する `GRANT` 文が表示されます（利用元は記録されません）。

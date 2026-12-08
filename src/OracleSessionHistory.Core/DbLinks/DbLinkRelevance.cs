@@ -1,3 +1,5 @@
+using OracleSessionHistory.Core.Collection;
+
 namespace OracleSessionHistory.Core.DbLinks;
 
 /// <summary>接続元 DB の依存関係（dba_dependencies の 1 行）。名前は大文字</summary>
@@ -37,12 +39,15 @@ public static class DbLinkRelevance
     /// 依存関係をたどって DB Link を使うオブジェクト（所有者, 名前）を求める。
     /// リモートのオブジェクトを参照するもの、DB Link を指すシノニムを参照するもの、それらを参照するもの（ビュー・関数・パッケージ等）を含む
     /// </summary>
-    /// <param name="linkSynonyms">DB Link を指すシノニム（所有者, 名前。パブリックシノニムの所有者は PUBLIC）</param>
-    public static HashSet<(string Owner, string Name)> LinkUsers(IEnumerable<PlsqlDependency> dependencies, IReadOnlySet<(string Owner, string Name)> linkSynonyms)
+    /// <param name="linkSynonyms">DB Link を指すシノニム（所有者, 名前。パブリックシノニムの所有者は PUBLIC）。対象の DB Link を指すものだけ渡す</param>
+    /// <param name="linkShortNames">対象の DB Link（短い名前）。null はすべての DB Link（DB Link 接続元で DB Link を選んでいない場合）</param>
+    public static HashSet<(string Owner, string Name)> LinkUsers(IEnumerable<PlsqlDependency> dependencies, IReadOnlySet<(string Owner, string Name)> linkSynonyms,
+        IReadOnlySet<string>? linkShortNames = null)
     {
         var deps = dependencies.ToList();
         var users = deps
-            .Where(d => !string.IsNullOrWhiteSpace(d.RefLink) || (d.RefType == "SYNONYM" && linkSynonyms.Contains((d.RefOwner, d.RefName))))
+            .Where(d => (!string.IsNullOrWhiteSpace(d.RefLink) && (linkShortNames is null || linkShortNames.Contains(RefLinkShortName(d.RefLink))))
+                        || (d.RefType == "SYNONYM" && linkSynonyms.Contains((d.RefOwner, d.RefName))))
             .Select(d => (d.Owner, d.Name))
             .ToHashSet();
         // DB Link を使うオブジェクトを参照するものを、増えなくなるまで加える（循環しても止まる）
@@ -55,6 +60,37 @@ public static class DbLinkRelevance
                     added |= users.Add((d.Owner, d.Name));
         } while (added);
         return users;
+    }
+
+    /// <summary>
+    /// dba_dependencies.referenced_link_name・dba_synonyms.db_link（"LINK.WORLD" 形式。所有者は付かない）の短い名前（LINK）
+    /// </summary>
+    public static string RefLinkShortName(string refLink)
+    {
+        var name = refLink.Trim();
+        if (name.StartsWith('"'))
+        {
+            var close = name.IndexOf('"', 1);
+            if (close > 0) return name[1..close].ToUpperInvariant();
+        }
+        var dot = name.IndexOf('.');
+        return (dot >= 0 ? name[..dot] : name).Trim('"').ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// 利用元の SQL を選ぶ：候補（実行中、直前の順）のうち、Oracle 内部の SQL（<see cref="SqlTextRules.IsInternal"/>）でなく、
+    /// DB Link と関係する（<see cref="IsSqlRelated"/>）最初のもの。無ければ null
+    /// </summary>
+    public static (string Id, string Text)? PickSql(IEnumerable<(string? Id, string? Text, string? Schema)> candidates, string? sessionUser,
+        IEnumerable<string> linkShortNames, IEnumerable<string> synonymNames, IEnumerable<string?> plsqlNames)
+    {
+        var links = linkShortNames.ToList();
+        var synonyms = synonymNames.ToList();
+        var plsql = plsqlNames.ToList();
+        foreach (var (id, text, schema) in candidates)
+            if (id is not null && text is not null && !SqlTextRules.IsInternal(schema, text, sessionUser) && IsSqlRelated(text, links, synonyms, plsql))
+                return (id, text);
+        return null;
     }
 
     /// <summary>

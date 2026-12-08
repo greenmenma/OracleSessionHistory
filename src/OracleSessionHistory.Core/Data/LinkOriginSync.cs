@@ -94,7 +94,8 @@ public static class LinkOriginSync
 
     /// <summary>
     /// 利用元が紐付いているすべてのセッションの接続元を作り直す（Batch の起動時。経路の作り方を変えた後に、保存済みの経路を新しい規則にそろえる）。
-    /// 変わったものだけ書き込み、その件数を返す
+    /// 変わったものだけ書き込み、その件数（のべ）を返す。
+    /// 多段の DB Link は上流のセッションの接続元を引き継ぐため、上流が変わると下流も変わる。変わらなくなるまで繰り返す（段数の上限まで）
     /// </summary>
     public static async Task<int> RefreshAllAsync(AppDbContext db, CancellationToken ct)
     {
@@ -103,8 +104,18 @@ public static class LinkOriginSync
             .Select(u => u.MatchedSessionId!.Value)
             .Distinct()
             .ToListAsync(ct);
-        return ids.Count == 0 ? 0 : await RefreshAsync(db, ids, ct);
+        var total = 0;
+        for (var pass = 0; pass < MaxRefreshPasses && ids.Count > 0; pass++)
+        {
+            var n = await RefreshAsync(db, ids, ct);
+            total += n;
+            if (n == 0) break;
+        }
+        return total;
     }
+
+    /// <summary><see cref="RefreshAllAsync"/> を繰り返す上限（多段の DB Link の段数）</summary>
+    private const int MaxRefreshPasses = 5;
 
     private sealed record UsageRow(long Id, long SessionId, DateTime LastSeenAt, int LinkSourceId, string SourceName, int? SourceTargetId,
         List<string> SelectedLinks, string DbLinkName, int InstId, int Sid, int Serial, DateTime LogonTime, string? Machine, string AppName, string? User,

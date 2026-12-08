@@ -169,6 +169,53 @@ public sealed class AppDatabaseTests
         }
 
         [Fact]
+        public async Task 多段のDBLinkでも接続元をすべて作り直すと上流の古い経路を引き継がない()
+        {
+            var now = DateTime.Now;
+            var logon = now.AddHours(-1);
+            long upId, downId;
+            await using (var db = new AppDbContext(_options))
+            {
+                var relay = new MonitorTarget { Name = "中継DB", ConnectionString = "x" };
+                var kikan = new MonitorTarget { Name = "基幹DB", ConnectionString = "x" };
+                db.Targets.AddRange(relay, kikan);
+                db.SaveChanges();
+                // 中継DB（監視対象）の ORACLE.EXE のセッション。接続元は端末のアプリ。以前の版で無関係な関数が経路に入っていた
+                var up = new TrackedSession
+                {
+                    TargetId = relay.Id, InstId = 1, Sid = 10, Serial = 20, LogonTime = logon, FirstSeenAt = logon, LastSeenAt = now, IsConnected = false,
+                    LinkOriginRoute = "db:端末側DB\nfunc:ZAIKO.PKG_LOG.WRITE\ndblink:L0", LinkOriginApp = "在庫照会.exe", LinkOriginMachine = "PC01",
+                };
+                // 基幹DB（監視対象）の ORACLE.EXE のセッション。接続元は中継DB の上のセッション（多段）
+                var down = new TrackedSession
+                {
+                    TargetId = kikan.Id, InstId = 1, Sid = 30, Serial = 40, LogonTime = logon, FirstSeenAt = logon, LastSeenAt = now, IsConnected = false,
+                    LinkOriginRoute = "db:端末側DB\nfunc:ZAIKO.PKG_LOG.WRITE\ndblink:L0\ndb:中継DB\ndblink:L1",
+                };
+                var l0 = new LinkSource { TargetId = relay.Id, Name = "端末側DB", ConnectionString = "x" };
+                var l1 = new LinkSource { TargetId = kikan.Id, Name = "中継DB", ConnectionString = "x", SourceTargetId = relay.Id };
+                db.AddRange(up, down, l0, l1);
+                db.SaveChanges();
+                db.DbLinkUsages.AddRange(
+                    new DbLinkUsage { LinkSourceId = l0.Id, TargetId = relay.Id, DbLinkName = "L0", InstId = 1, Sid = 99, Serial = 99, LogonTime = logon,
+                        FirstSeenAt = logon, LastSeenAt = now, MatchedSessionId = up.Id, AppName = "在庫照会.exe", Machine = "PC01" },
+                    new DbLinkUsage { LinkSourceId = l1.Id, TargetId = kikan.Id, DbLinkName = "L1", InstId = 1, Sid = 10, Serial = 20, LogonTime = logon,
+                        FirstSeenAt = logon, LastSeenAt = now, MatchedSessionId = down.Id, AppName = "ORACLE.EXE" });
+                db.SaveChanges();
+                (upId, downId) = (up.Id, down.Id);
+            }
+
+            await using (var db = new AppDbContext(_options))
+            {
+                await LinkOriginSync.RefreshAllAsync(db, default);
+                var down = await db.Sessions.SingleAsync(x => x.Id == downId);
+                Assert.DoesNotContain("PKG_LOG", down.LinkOriginRoute);
+                Assert.Equal("在庫照会.exe", down.LinkOriginApp);
+                Assert.DoesNotContain("PKG_LOG", (await db.Sessions.SingleAsync(x => x.Id == upId)).LinkOriginRoute);
+            }
+        }
+
+        [Fact]
         public async Task 期限切れのログだけ削除する()
         {
             var now = DateTime.Now;
