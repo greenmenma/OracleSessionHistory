@@ -40,12 +40,13 @@ GRANT SELECT ON sys.dba_db_links TO monitor;   -- 無い場合は all_db_links�
 GRANT SELECT ON sys.dba_synonyms TO monitor;   -- 無い場合は all_synonyms
 GRANT SELECT ON sys.gv_$instance TO monitor;   -- 接続元 DB のサーバー名（プロセス一致の照合）
 GRANT SELECT ON sys.dba_procedures TO monitor; -- 無い場合は all_procedures（DB Link を使った関数の名前）
+GRANT SELECT ON sys.dba_dependencies TO monitor; -- 無い場合は all_dependencies（関数が DB Link を使うかの確認）
 ```
 
 - `gv$session` / `gv$process` が参照できない場合は、設定画面の DB Link 接続元の「エラー」欄に、不足しているビューと付与する `GRANT` 文が表示されます（利用元は記録されません）。
 - `gv$sqlarea` が参照できない場合は「（警告）」となり、SQL テキストでの検索だけを行いません（プロセス一致での特定は続けます）。
 - `gv$instance` が参照できない場合は「（警告）」となり、プロセス一致は SPID が一意に決まる場合だけ紐付けます（[dblink-and-jobs.md](dblink-and-jobs.md)）。
-- `dba_procedures`・`all_procedures` で関数の名前が引けない場合は、経路の関数の段を `OBJECT_ID=…` で表示します。
+- `dba_procedures`・`all_procedures` で関数の名前が引けない場合、`dba_dependencies`・`all_dependencies` で依存関係が引けない場合は、DB Link を使うか確認できないため、経路に関数の段を出しません（「（警告）」に表示）。
 - 監視対象 DB と同じユーザー名でも、接続元 DB は別の DB なので、接続元 DB 側でも権限の付与が必要です。
 
 ## 負荷について

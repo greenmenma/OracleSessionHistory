@@ -92,6 +92,20 @@ public static class LinkOriginSync
         static UsageRow Latest(List<UsageRow> rows) => rows.OrderByDescending(u => u.LastSeenAt).ThenByDescending(u => u.Id).First();
     }
 
+    /// <summary>
+    /// 利用元が紐付いているすべてのセッションの接続元を作り直す（Batch の起動時。経路の作り方を変えた後に、保存済みの経路を新しい規則にそろえる）。
+    /// 変わったものだけ書き込み、その件数を返す
+    /// </summary>
+    public static async Task<int> RefreshAllAsync(AppDbContext db, CancellationToken ct)
+    {
+        var ids = await db.DbLinkUsages.AsNoTracking()
+            .Where(u => u.MatchedSessionId != null)
+            .Select(u => u.MatchedSessionId!.Value)
+            .Distinct()
+            .ToListAsync(ct);
+        return ids.Count == 0 ? 0 : await RefreshAsync(db, ids, ct);
+    }
+
     private sealed record UsageRow(long Id, long SessionId, DateTime LastSeenAt, int LinkSourceId, string SourceName, int? SourceTargetId,
         List<string> SelectedLinks, string DbLinkName, int InstId, int Sid, int Serial, DateTime LogonTime, string? Machine, string AppName, string? User,
         string? PlsqlEntry, string? PlsqlCurrent, string? SqlText);

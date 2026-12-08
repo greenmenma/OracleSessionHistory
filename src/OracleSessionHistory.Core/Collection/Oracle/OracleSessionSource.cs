@@ -27,7 +27,7 @@ public sealed class OracleSessionSource : ISessionSource
 
     // 現在/直前の SQL のテキスト（セッションが参照している SQL だけに絞る）
     internal const string SqlTextSql = """
-        select a.inst_id, a.sql_id, substr(a.sql_text, 1, 1000) as sql_text
+        select a.inst_id, a.sql_id, a.parsing_schema_name, substr(a.sql_text, 1, 1000) as sql_text
           from gv$sqlarea a
          where (a.inst_id, a.sql_id) in (
                 select s.inst_id, nvl(s.sql_id, s.prev_sql_id) from gv$session s
@@ -127,12 +127,13 @@ public sealed class OracleSessionSource : ISessionSource
         }, ct, timeout, new OracleParameter("inc_bg", target.IncludeBackground ? 1 : 0));
 
         // ---- 付加情報（失敗しても警告のみ） ----
-        var sqlTexts = new Dictionary<(int, string), string>();
+        var sqlTexts = new Dictionary<(int, string), (string Text, string? Schema)>();
         if (target.CollectSqlText)
         {
             foreach (var t in await OracleDb.TryQueryAsync(conn, SqlTextSql,
-                         r => (Inst: r.Int("inst_id"), Id: r.Str("sql_id")!, Text: r.Str("sql_text")), warnings, "SQLテキスト", ct, timeout))
-                if (t.Text is not null) sqlTexts[(t.Inst, t.Id)] = t.Text;
+                         r => (Inst: r.Int("inst_id"), Id: r.Str("sql_id")!, Text: r.Str("sql_text"), Schema: r.Str("parsing_schema_name")),
+                         warnings, "SQLテキスト", ct, timeout))
+                if (t.Text is not null) sqlTexts[(t.Inst, t.Id)] = (t.Text, t.Schema);
         }
 
         var connectInfo = (await OracleDb.TryQueryAsync(conn, ConnectInfoSql,
@@ -171,7 +172,13 @@ public sealed class OracleSessionSource : ISessionSource
         {
             var key = (s.InstId, s.Sid);
             var sqlId = s.SqlId ?? s.PrevSqlId;
-            sqlTexts.TryGetValue((s.InstId, sqlId ?? ""), out var sqlText);
+            string? sqlText = null;
+            if (sqlTexts.TryGetValue((s.InstId, sqlId ?? ""), out var t))
+            {
+                // Oracle が内部で実行した SQL（監査の insert into sys.aud$ 等）はセッションの SQL として記録しない
+                if (SqlTextRules.IsInternal(t.Schema, t.Text, s.Username)) sqlId = null;
+                else sqlText = t.Text;
+            }
             connectInfo.TryGetValue(key, out var ci);
             var hasJob = jobs.TryGetValue(key, out var job) || jobs.TryGetValue((-1, s.Sid), out job);
 

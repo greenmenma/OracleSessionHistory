@@ -30,6 +30,9 @@ public sealed record ObservedLinkUsage
     /// <summary>gv$session.process（接続元端末のクライアント PID）</summary>
     public string? ClientProcess { get; init; }
     public string? SqlId { get; init; }
+    /// <summary>gv$session.prev_sql_id（直前の SQL。実行中の SQL が DB Link と無関係な場合に照合する）</summary>
+    public string? PrevSqlId { get; init; }
+    /// <summary>DB Link を使った SQL（DB Link・シノニム・DB Link を使う関数を参照しているものだけ。<see cref="DbLinkRelevance"/>）</summary>
     public string? SqlText { get; init; }
     /// <summary>アプリが呼び出した最上位の PL/SQL（所有者.パッケージ.サブプログラム）。PL/SQL を実行していなければ null</summary>
     public string? PlsqlEntry { get; init; }

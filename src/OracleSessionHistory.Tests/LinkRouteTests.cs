@@ -34,11 +34,23 @@ public class LinkRouteTests
     public void 接続元DBが監視対象ならそのセッションのアプリを接続元にする()
     {
         // 基幹DB（監視対象）側で、同じセッションのプロセス情報から IIS のプールが分かっている
-        var up = new UpstreamSessionFacts("KIKAN-AP01 ", "IIS: JuchuWeb", @"IIS APPPOOL\JuchuWeb", "select 1 from dual", null, null, null, null, null);
+        var up = new UpstreamSessionFacts("KIKAN-AP01 ", "IIS: JuchuWeb", @"IIS APPPOOL\JuchuWeb", "select * from STOCK@KOUKAI_LINK", null, null, null, null, null);
         var o = LinkRoute.Resolve(Usage() with { AppName = "w3wp.exe", Sql = null }, up);
 
-        Assert.Equal(("KIKAN-AP01", "IIS: JuchuWeb", @"IIS APPPOOL\JuchuWeb", "select 1 from dual"), (o.Machine, o.App, o.User, o.Sql));
+        Assert.Equal(("KIKAN-AP01", "IIS: JuchuWeb", @"IIS APPPOOL\JuchuWeb", "select * from STOCK@KOUKAI_LINK"), (o.Machine, o.App, o.User, o.Sql));
         Assert.Equal("基幹DB → DB Link KOUKAI_LINK", LinkRoute.Describe(LinkRoute.Decode(o.Route)));
+    }
+
+    [Theory]
+    // 監視対象側のセッションの最後の SQL が DB Link・経路の関数と関係なければ、経路の SQL にしない
+    [InlineData("insert into sys.aud$( action#,returncode) values(:1,:2)", null, null)]
+    [InlineData("select 1 from dual", null, null)]
+    [InlineData("select ZAIKO.PKG_STOCK.GET_QTY(:1) from dual", "ZAIKO.PKG_STOCK.GET_QTY", "select ZAIKO.PKG_STOCK.GET_QTY(:1) from dual")]
+    public void 監視対象側の最後のSQLはDBLinkか経路の関数と関係するときだけ使う(string lastSql, string? entry, string? expected)
+    {
+        var up = new UpstreamSessionFacts("KIKAN-AP01", "IIS: JuchuWeb", null, lastSql, null, null, null, null, null);
+        var o = LinkRoute.Resolve(Usage(entry) with { Sql = null }, up);
+        Assert.Equal(expected, o.Sql);
     }
 
     [Fact]

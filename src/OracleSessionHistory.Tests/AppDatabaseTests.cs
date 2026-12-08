@@ -146,6 +146,29 @@ public sealed class AppDatabaseTests
         }
 
         [Fact]
+        public async Task 接続元をすべて作り直すと利用元に無い関数やSQLは消える()
+        {
+            var now = DateTime.Now;
+            var (_, _, sessionId, _) = Seed(sessionLastSeen: now, usageLastSeen: now);
+            await using (var db = new AppDbContext(_options))
+            {
+                // 以前の版で、利用元が実行していた無関係な関数・監査の SQL を経路に入れていた
+                await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(x => x
+                    .SetProperty(s => s.LinkOriginRoute, "db:元DB\nfunc:ZAIKO.PKG_LOG.WRITE\ndblink:TO_A")
+                    .SetProperty(s => s.LinkOriginSql, "insert into sys.aud$( action#) values(:1)"));
+            }
+
+            await using (var db = new AppDbContext(_options))
+            {
+                var n = await LinkOriginSync.RefreshAllAsync(db, default);
+                Assert.Equal(1, n);
+                var s = await db.Sessions.SingleAsync(x => x.Id == sessionId);
+                Assert.Null(s.LinkOriginSql);
+                Assert.DoesNotContain("func:", s.LinkOriginRoute);
+            }
+        }
+
+        [Fact]
         public async Task 期限切れのログだけ削除する()
         {
             var now = DateTime.Now;

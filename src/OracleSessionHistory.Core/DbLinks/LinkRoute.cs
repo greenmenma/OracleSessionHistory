@@ -112,8 +112,11 @@ public static class LinkRoute
         if (upstream.LinkOriginApp is not null)
             return new(upstream.LinkOriginMachine, upstream.LinkOriginApp, upstream.LinkOriginUser,
                 Encode([.. Decode(upstream.LinkOriginRoute), .. here]), upstream.LinkOriginSql);
+        // 監視対象側のセッションの最後の SQL は、DB Link・経路の関数と関係する場合だけ使う（監査の SQL 等の無関係なものを出さない）
+        var upstreamSql = DbLinkRelevance.IsSqlRelated(upstream.LastSql, usage.DbLink is null ? [] : [usage.DbLink], [],
+            [usage.PlsqlEntry, usage.PlsqlCurrent]) ? upstream.LastSql : null;
         return new(upstream.Machine?.Trim() ?? usage.Machine, upstream.AppName, upstream.User ?? usage.User, Encode(here),
-            usage.Sql ?? upstream.LastSql);
+            usage.Sql ?? upstreamSql);
     }
 
     /// <summary>

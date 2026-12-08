@@ -22,9 +22,28 @@ public sealed class CollectorHost(
 
     private readonly Dictionary<int, Runner> _runners = [];
 
+    /// <summary>
+    /// DB Link 経由のセッションの接続元（経路・SQL）を、保存済みの利用元から作り直す（経路の規則を変えた版に更新した後のため）。
+    /// 失敗しても収集は続ける
+    /// </summary>
+    private async Task RefreshLinkOriginsAsync(CancellationToken ct)
+    {
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var n = await LinkOriginSync.RefreshAllAsync(db, ct);
+            if (n > 0) logger.LogInformation("DB Link 経由の接続元を {Count} 件更新しました", n);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "DB Link 経由の接続元の作り直しに失敗しました");
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await AppDatabase.InitializeAsync(services, logger, options.Value.SeedDemoTarget, stoppingToken);
+        await RefreshLinkOriginsAsync(stoppingToken);
         var lastCleanup = DateTime.MinValue;
 
         while (!stoppingToken.IsCancellationRequested)

@@ -32,6 +32,11 @@ SPID は OS のプロセス／スレッド ID のため、別のサーバーで�
 利用元ごとに、接続元 DB 上で実行していた PL/SQL（関数・プロシージャ）も記録し、「アプリ → SQL → DB → 関数 → DB Link → 監視対象」の経路にします（画面は [screens.md](screens.md) の「アプリからの経路」）。
 
 - 関数は `gv$session` の `plsql_entry_object_id`（アプリが呼び出した最上位）・`plsql_object_id`（実行中）を `dba_procedures`（無ければ `all_procedures`）で名前にします。PL/SQL を実行していない瞬間に観測した場合は前回の値を残します。
+- **DB Link と関係するものだけを記録します**（`DbLinkRelevance`）。DB Link のセッションは文の実行が終わってもつながったままのため、利用元のセッションがその時に実行している関数・SQL は DB Link と無関係なことがあります。
+  - 関数：`dba_dependencies`（無ければ `all_dependencies`）で依存関係をたどり（最大 4 段。ビュー・パッケージ・シノニム経由を含む）、リモートのオブジェクト（`referenced_link_name`）か DB Link を指すシノニムに届くものだけ残します。実行中の関数が DB Link を使っていれば、呼び出した最上位の関数も残します。名前や依存関係が引けない関数は出しません。
+  - SQL：実行中、無ければ直前（`prev_sql_id`）の SQL のうち、DB Link（`@名前`。接続元 DB のすべての DB Link）・DB Link を指すシノニム・上で残した関数のいずれかを参照するものだけ残します。
+  - Oracle が内部で実行した SQL（監査の `insert into sys.aud$` 等、SYS が解析した SQL）は、DB Link 利用元でも監視対象のセッションの「最後の SQL」でも記録しません（`SqlTextRules`。SYS で接続したセッション自身の SQL は残します）。
+  - 接続元 DB が監視対象でもある場合、その側のセッションの最後の SQL も、DB Link か経路の関数を参照する場合だけ経路の SQL にします。
 - **多段の DB Link**：DB Link 接続元 DB を監視対象にも登録し、DB Link 接続元の設定で「接続元 DB が監視対象の場合」にその監視対象を選ぶと、利用元（接続元 DB 上のセッション）を、その監視対象の同じセッション（INST_ID・SID・SERIAL#・LOGON_TIME が同じもの）とつなぎます。
   - そのセッションのアプリ（監視対象側でプロセス情報を取得したもの）を接続元のアプリにします。
   - そのセッションがさらに DB Link 経由（ORACLE.EXE）で接続元が分かっていれば、その経路の後ろにつなぎ、最初のアプリまでさかのぼります。
