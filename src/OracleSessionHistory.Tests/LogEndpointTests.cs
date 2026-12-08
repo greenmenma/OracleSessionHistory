@@ -116,4 +116,11 @@ public sealed class LogEndpointTests : IDisposable
         var r = await Query(app: Batch);
         Assert.Equal([Batch, Server], r.Applications);
     }
+
+    [Fact]
+    public void キーワードの角かっこはエスケープする()
+    {
+        // SQL Server の LIKE では [ が文字クラスになるため
+        Assert.Equal("%List`1\\[\\[0]%", OracleSessionHistory.Server.Support.QueryHelpers.Contains("List`1[[0]"));
+    }
 }

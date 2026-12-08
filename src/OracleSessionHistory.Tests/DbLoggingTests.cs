@@ -109,4 +109,17 @@ public sealed class DbLoggingTests : IDisposable
         Assert.Equal(0, await writer.FlushAsync(default));
         Assert.Empty(queue.Drain(10));
     }
+
+    [Fact]
+    public async Task FlushAsyncはキャンセル時にログを捨てずに戻す()
+    {
+        var factory = CreateFactory(migrate: true);
+        var queue = new DbLogQueue();
+        queue.TryEnqueue(Log("1"));
+        var writer = new DbLogWriter(queue, factory, new AppDatabaseReadiness(), NullLogger<DbLogWriter>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer.FlushAsync(new CancellationToken(canceled: true)));
+
+        Assert.Equal("1", Assert.Single(queue.Drain(10)).Message);
+    }
 }

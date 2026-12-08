@@ -33,15 +33,25 @@ public sealed class DbLogWriter(DbLogQueue queue, IDbContextFactory<AppDbContext
         {
         }
 
-        // 停止時に残りを書く（DB が準備できていた場合だけ）
+        // 停止時に残りを書く（DB が準備できていた場合だけ。最大 5 秒）
         if (readiness.IsReady)
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await FlushAsync(cts.Token);
+            try
+            {
+                while (await FlushAsync(cts.Token) == BatchSize) { }
+            }
+            catch (OperationCanceledException)
+            {
+                // 時間内に書けなかった分は捨てる（ファイルには残っている）
+            }
         }
     }
 
-    /// <summary>キューから最大 <see cref="BatchSize"/> 件を取り出して保存し、保存した件数を返す。失敗しても例外は出さない</summary>
+    /// <summary>
+    /// キューから最大 <see cref="BatchSize"/> 件を取り出して保存し、保存した件数を返す。失敗しても例外は出さない。
+    /// キャンセルされた場合は、取り出したログをキューに戻して OperationCanceledException を投げる（停止時の書き込みで書けるように）
+    /// </summary>
     internal async Task<int> FlushAsync(CancellationToken ct)
     {
         var logs = queue.Drain(BatchSize);
@@ -53,6 +63,11 @@ public sealed class DbLogWriter(DbLogQueue queue, IDbContextFactory<AppDbContext
             await db.SaveChangesAsync(ct);
             _failing = false;
             return logs.Count;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            foreach (var log in logs) queue.TryEnqueue(log);
+            throw;
         }
         catch (Exception ex)
         {
