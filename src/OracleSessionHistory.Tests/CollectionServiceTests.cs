@@ -274,6 +274,123 @@ public sealed class CollectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task DBLinkのセッションが待機中に観測した関数とSQLは記録しない()
+    {
+        using (var db = _factory.CreateDbContext())
+        {
+            db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y" });
+            await db.SaveChangesAsync();
+        }
+        // 1. DB Link のセッション（監視対象側の ORACLE.EXE）が処理中：利用元が実行している関数・SQL は DB Link の利用
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410") with { Status = "ACTIVE" }];
+        await _service.PollSessionsAsync(_targetId, default);
+        _inspector.PlsqlEntry = "ZAIKO.PKG_STOCK.GET_QTY";
+        _inspector.ProcessSqlText = "select ZAIKO.PKG_STOCK.GET_QTY(:1) from dual";
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        // 2. DB Link のセッションは待機中（文の実行が終わってもつながったまま）：利用元は無関係な処理をしている
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410") with { Status = "INACTIVE" }];
+        await _service.PollSessionsAsync(_targetId, default);
+        _inspector.PlsqlEntry = "ZAIKO.PKG_LOG.WRITE";
+        _inspector.ProcessSqlText = "update APP_LOG set msg = :1";
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        using var db2 = _factory.CreateDbContext();
+        var u = await db2.DbLinkUsages.SingleAsync();
+        Assert.Equal(("ZAIKO.PKG_STOCK.GET_QTY", "select ZAIKO.PKG_STOCK.GET_QTY(:1) from dual"), (u.PlsqlEntry, u.SqlText));
+        var s = await db2.Sessions.SingleAsync();
+        Assert.Contains("PKG_STOCK", s.LinkOriginRoute);
+        Assert.Equal("select ZAIKO.PKG_STOCK.GET_QTY(:1) from dual", s.LinkOriginSql);
+    }
+
+    [Fact]
+    public async Task 照合できなかった回の関数は紐付け済みのセッションが待機中なら記録しない()
+    {
+        using (var db = _factory.CreateDbContext())
+        {
+            db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y", SelectedLinks = ["PUBLIC.KOUKAI_LINK"] });
+            await db.SaveChangesAsync();
+        }
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410") with { Status = "ACTIVE" }];
+        await _service.PollSessionsAsync(_targetId, default);
+        _inspector.PlsqlEntry = "ZAIKO.PKG_STOCK.GET_QTY";
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        // DB Link のセッションは待機中。利用元のサーバープロセスも照合できない（2 本目の DB Link 等）が、直前の SQL は @KOUKAI_LINK
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410") with { Status = "INACTIVE" }];
+        await _service.PollSessionsAsync(_targetId, default);
+        _inspector.ServerProcess = "9999";
+        _inspector.PlsqlEntry = "ZAIKO.PKG_LOG.WRITE";
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        using var db2 = _factory.CreateDbContext();
+        var sqlRow = await db2.DbLinkUsages.SingleAsync(u => u.MatchType == DbLinkMatchTypes.Sql);
+        Assert.Equal("ZAIKO.PKG_STOCK.GET_QTY", sqlRow.PlsqlEntry);
+        Assert.Contains("PKG_STOCK", (await db2.Sessions.SingleAsync()).LinkOriginRoute);
+    }
+
+    [Fact]
+    public async Task 一度も照合できない利用元には関数を記録しない()
+    {
+        using (var db = _factory.CreateDbContext())
+        {
+            db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y", SelectedLinks = ["PUBLIC.KOUKAI_LINK"] });
+            await db.SaveChangesAsync();
+        }
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410") with { Status = "ACTIVE" }];
+        await _service.PollSessionsAsync(_targetId, default);
+        _inspector.ServerProcess = "9999";
+        _inspector.PlsqlEntry = "ZAIKO.PKG_LOG.WRITE";
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        using var db2 = _factory.CreateDbContext();
+        var sqlRow = await db2.DbLinkUsages.SingleAsync();
+        Assert.Null(sqlRow.MatchedSessionId);
+        Assert.Null(sqlRow.PlsqlEntry);
+        Assert.Equal("select * from T@KOUKAI_LINK", sqlRow.SqlText);
+    }
+
+    [Fact]
+    public async Task DBLinkを直接参照するSQLは待機中でも記録する()
+    {
+        using (var db = _factory.CreateDbContext())
+        {
+            db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y" });
+            await db.SaveChangesAsync();
+        }
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410") with { Status = "INACTIVE" }];
+        await _service.PollSessionsAsync(_targetId, default);
+        _inspector.ProcessSqlText = "select * from STOCK@KOUKAI_LINK";
+        _inspector.ProcessSqlRefersLink = true;
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        using var db2 = _factory.CreateDbContext();
+        Assert.Equal("select * from STOCK@KOUKAI_LINK", (await db2.DbLinkUsages.SingleAsync()).SqlText);
+        Assert.Equal("select * from STOCK@KOUKAI_LINK", (await db2.Sessions.SingleAsync()).LinkOriginSql);
+    }
+
+    [Fact]
+    public async Task 最初から待機中のDBLinkのセッションには関数とSQLを付けない()
+    {
+        using (var db = _factory.CreateDbContext())
+        {
+            db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y" });
+            await db.SaveChangesAsync();
+        }
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410") with { Status = "INACTIVE" }];
+        await _service.PollSessionsAsync(_targetId, default);
+        _inspector.PlsqlEntry = "ZAIKO.PKG_LOG.WRITE";
+        _inspector.ProcessSqlText = "update APP_LOG set msg = :1";
+        await _service.PollLinkSourcesAsync(_targetId, default);
+
+        using var db2 = _factory.CreateDbContext();
+        var u = await db2.DbLinkUsages.SingleAsync();
+        Assert.Equal(((string?)null, (string?)null), (u.PlsqlEntry, u.SqlText));
+        // 接続元のアプリ・端末は紐付ける（プロセス一致は確定）
+        Assert.Equal("受注入力.exe", (await db2.Sessions.SingleAsync()).LinkOriginApp);
+    }
+
+    [Fact]
     public async Task 接続元DBが監視対象ならそのセッションのアプリまでさかのぼり経路に関数を入れる()
     {
         int kikanId;
@@ -293,7 +410,7 @@ public sealed class CollectionServiceTests : IDisposable
             db.LinkSources.Add(new LinkSource { TargetId = _targetId, Name = "基幹DB", Provider = "Fake", ConnectionString = "y", SourceTargetId = kikanId, SelectedLinks = ["PUBLIC.KOUKAI_LINK"] });
             await db.SaveChangesAsync();
         }
-        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410")];
+        _source.Next = [Obs(1, "ORACLE.EXE", "3120:4410") with { Status = "ACTIVE" }];
         await _service.PollSessionsAsync(_targetId, default);
         _inspector.PlsqlEntry = "JUCHU.PKG_ORDER.REGISTER";
 
@@ -493,6 +610,10 @@ public sealed class CollectionServiceTests : IDisposable
         public List<string> Warnings { get; } = [];
         public List<string>? Hosts { get; set; }
         public string? PlsqlEntry { get; set; }
+        /// <summary>プロセス一致の行の SQL（実際の Inspector では DB Link と関係するものだけ入る）</summary>
+        public string? ProcessSqlText { get; set; }
+        /// <summary>プロセス一致の行の SQL が DB Link・シノニムを直接参照しているか</summary>
+        public bool ProcessSqlRefersLink { get; set; }
 
         public Task<DbLinkUsageResult> FindUsagesAsync(LinkSource source, IReadOnlyCollection<string> processIds, CancellationToken ct)
         {
@@ -502,11 +623,11 @@ public sealed class CollectionServiceTests : IDisposable
                 DbLinkName = DbLinkMatchTypes.ProcessOnlyLinkName, MatchType = DbLinkMatchTypes.Process,
                 InstId = 1, Sid = 77, Serial = 7, LogonTime = new DateTime(2026, 11, 4, 8, 0, 0),
                 Machine = "KIKAN-AP01", Program = "受注入力.exe", Module = "受注", ServerProcess = ServerProcess, ClientProcess = "5120:88",
-                OsUser = "yamada", PlsqlEntry = PlsqlEntry,
+                OsUser = "yamada", PlsqlEntry = PlsqlEntry, SqlText = ProcessSqlText, SqlRefersLink = ProcessSqlRefersLink,
             };
             List<ObservedLinkUsage> list = [u];
             if (source.SelectedLinks.Count > 0)
-                list.Add(u with { DbLinkName = "PUBLIC.KOUKAI_LINK", MatchType = DbLinkMatchTypes.Sql, SqlText = "select * from T@KOUKAI_LINK" });
+                list.Add(u with { DbLinkName = "PUBLIC.KOUKAI_LINK", MatchType = DbLinkMatchTypes.Sql, SqlText = "select * from T@KOUKAI_LINK", SqlRefersLink = true });
             return Task.FromResult(new DbLinkUsageResult(list, Warnings.ToList(), Hosts));
         }
     }

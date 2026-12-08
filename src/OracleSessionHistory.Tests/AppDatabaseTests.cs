@@ -146,6 +146,106 @@ public sealed class AppDatabaseTests
         }
 
         [Fact]
+        public async Task 接続元をすべて作り直すと利用元に無い関数やSQLは消える()
+        {
+            var now = DateTime.Now;
+            var (_, _, sessionId, _) = Seed(sessionLastSeen: now, usageLastSeen: now);
+            await using (var db = new AppDbContext(_options))
+            {
+                // 以前の版で、利用元が実行していた無関係な関数・監査の SQL を経路に入れていた
+                await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(x => x
+                    .SetProperty(s => s.LinkOriginRoute, "db:元DB\nfunc:ZAIKO.PKG_LOG.WRITE\ndblink:TO_A")
+                    .SetProperty(s => s.LinkOriginSql, "insert into sys.aud$( action#) values(:1)"));
+            }
+
+            await using (var db = new AppDbContext(_options))
+            {
+                var n = await LinkOriginSync.RefreshAllAsync(db, default);
+                Assert.Equal(1, n);
+                var s = await db.Sessions.SingleAsync(x => x.Id == sessionId);
+                Assert.Null(s.LinkOriginSql);
+                Assert.DoesNotContain("func:", s.LinkOriginRoute);
+            }
+        }
+
+        [Fact]
+        public async Task 多段のDBLinkでも接続元をすべて作り直すと上流の古い経路を引き継がない()
+        {
+            var now = DateTime.Now;
+            var logon = now.AddHours(-1);
+            long upId, downId;
+            await using (var db = new AppDbContext(_options))
+            {
+                var relay = new MonitorTarget { Name = "中継DB", ConnectionString = "x" };
+                var kikan = new MonitorTarget { Name = "基幹DB", ConnectionString = "x" };
+                db.Targets.AddRange(relay, kikan);
+                db.SaveChanges();
+                // 中継DB（監視対象）の ORACLE.EXE のセッション。接続元は端末のアプリ。以前の版で無関係な関数が経路に入っていた
+                var up = new TrackedSession
+                {
+                    TargetId = relay.Id, InstId = 1, Sid = 10, Serial = 20, LogonTime = logon, FirstSeenAt = logon, LastSeenAt = now, IsConnected = false,
+                    LinkOriginRoute = "db:端末側DB\nfunc:ZAIKO.PKG_LOG.WRITE\ndblink:L0", LinkOriginApp = "在庫照会.exe", LinkOriginMachine = "PC01",
+                };
+                // 基幹DB（監視対象）の ORACLE.EXE のセッション。接続元は中継DB の上のセッション（多段）
+                var down = new TrackedSession
+                {
+                    TargetId = kikan.Id, InstId = 1, Sid = 30, Serial = 40, LogonTime = logon, FirstSeenAt = logon, LastSeenAt = now, IsConnected = false,
+                    LinkOriginRoute = "db:端末側DB\nfunc:ZAIKO.PKG_LOG.WRITE\ndblink:L0\ndb:中継DB\ndblink:L1",
+                };
+                var l0 = new LinkSource { TargetId = relay.Id, Name = "端末側DB", ConnectionString = "x" };
+                var l1 = new LinkSource { TargetId = kikan.Id, Name = "中継DB", ConnectionString = "x", SourceTargetId = relay.Id };
+                db.AddRange(up, down, l0, l1);
+                db.SaveChanges();
+                db.DbLinkUsages.AddRange(
+                    new DbLinkUsage { LinkSourceId = l0.Id, TargetId = relay.Id, DbLinkName = "L0", InstId = 1, Sid = 99, Serial = 99, LogonTime = logon,
+                        FirstSeenAt = logon, LastSeenAt = now, MatchedSessionId = up.Id, AppName = "在庫照会.exe", Machine = "PC01" },
+                    new DbLinkUsage { LinkSourceId = l1.Id, TargetId = kikan.Id, DbLinkName = "L1", InstId = 1, Sid = 10, Serial = 20, LogonTime = logon,
+                        FirstSeenAt = logon, LastSeenAt = now, MatchedSessionId = down.Id, AppName = "ORACLE.EXE" });
+                db.SaveChanges();
+                (upId, downId) = (up.Id, down.Id);
+            }
+
+            await using (var db = new AppDbContext(_options))
+            {
+                await LinkOriginSync.RefreshAllAsync(db, default);
+                var down = await db.Sessions.SingleAsync(x => x.Id == downId);
+                Assert.DoesNotContain("PKG_LOG", down.LinkOriginRoute);
+                Assert.Equal("在庫照会.exe", down.LinkOriginApp);
+                Assert.DoesNotContain("PKG_LOG", (await db.Sessions.SingleAsync(x => x.Id == upId)).LinkOriginRoute);
+            }
+        }
+
+        [Fact]
+        public async Task 経路の関数は同じ利用元の行の組で使う()
+        {
+            var now = DateTime.Now;
+            var (_, _, sessionId, usageId) = Seed(sessionLastSeen: now, usageLastSeen: now);
+            await using (var db = new AppDbContext(_options))
+            {
+                var first = await db.DbLinkUsages.SingleAsync(u => u.Id == usageId);
+                // 新しいプロセス一致の行は（A, なし）、古い SQL 一致の行は（B, C）。A → C という呼び出しは実在しない
+                first.PlsqlEntry = "ZAIKO.PKG_A.RUN";
+                first.PlsqlCurrent = null;
+                db.DbLinkUsages.Add(new DbLinkUsage
+                {
+                    LinkSourceId = first.LinkSourceId, TargetId = first.TargetId, DbLinkName = "PUBLIC.TO_A", MatchType = "SQL",
+                    InstId = first.InstId, Sid = first.Sid, Serial = first.Serial, LogonTime = first.LogonTime,
+                    FirstSeenAt = now.AddMinutes(-10), LastSeenAt = now.AddMinutes(-5), MatchedSessionId = sessionId,
+                    PlsqlEntry = "ZAIKO.PKG_B.RUN", PlsqlCurrent = "ZAIKO.F_C",
+                });
+                await db.SaveChangesAsync();
+            }
+
+            await using (var db = new AppDbContext(_options))
+            {
+                await LinkOriginSync.RefreshAsync(db, [sessionId], default);
+                var route = (await db.Sessions.SingleAsync(x => x.Id == sessionId)).LinkOriginRoute;
+                Assert.Contains("PKG_A", route);
+                Assert.DoesNotContain("F_C", route);
+            }
+        }
+
+        [Fact]
         public async Task 期限切れのログだけ削除する()
         {
             var now = DateTime.Now;
