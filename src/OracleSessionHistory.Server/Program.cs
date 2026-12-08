@@ -53,6 +53,7 @@ app.MapLinkEndpoints();
 app.MapProcessSettingsEndpoints();
 app.MapNodeNoteEndpoints();
 app.MapNotificationEndpoints();
+app.MapLogEndpoints();
 
 // 画面はハッシュルーターのため、index.html はアプリのルートだけで返す。
 // ルート以外の不明なパスで返すと相対パスの assets を解決できないため、ルートへリダイレクトする。
